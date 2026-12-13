@@ -92,6 +92,22 @@
         </div>
     </div>
 
+    <!-- Download statements -->
+    <div class="card" style="padding:14px 16px; margin-bottom:14px;">
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
+            <div style="min-width:210px;">
+                <strong><i class="fa-solid fa-file-excel" style="color:#16a34a;"></i> Download statements</strong>
+                <div style="font-size:0.75rem; color:#64748b; margin-top:2px;">Cash in Hand, Bank ZMW and Bank USD as Excel, with a tick column to check against the real bank. Leave the dates empty for everything.</div>
+            </div>
+            <div><label style="font-size:0.75rem; color:#64748b;">From</label><br><input type="date" class="form-control" id="stmtFrom" style="min-width:140px;"></div>
+            <div><label style="font-size:0.75rem; color:#64748b;">To</label><br><input type="date" class="form-control" id="stmtTo" style="min-width:140px;"></div>
+            <button class="btn btn-primary stmt-btn" onclick="downloadStatements('all')"><i class="fa-solid fa-download"></i> All three (one file)</button>
+            <button class="btn btn-outline stmt-btn" onclick="downloadStatements('1111')">Cash in Hand</button>
+            <button class="btn btn-outline stmt-btn" onclick="downloadStatements('1121')">Bank ZMW</button>
+            <button class="btn btn-outline stmt-btn" onclick="downloadStatements('1120')">Bank USD</button>
+        </div>
+    </div>
+
     <!-- Transaction List (Pulls directly from the GL) -->
     <div class="card cash-list-card">
         <div class="card-header">

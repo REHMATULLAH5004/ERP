@@ -774,6 +774,206 @@ if (typeof exchangeRate === 'undefined') { var exchangeRate = { zmwPerUsd: 25.00
     }
 
     // ============================================
+    // DOWNLOADABLE STATEMENTS (Excel) - Cash in Hand, Bank ZMW, Bank USD
+    // One line per ledger line, straight from the general ledger, with a
+    // running balance and a yellow tick column to check against the real
+    // bank / cash book. Kept in kwacha like the ledger; USD amounts are
+    // in each line's description.
+    // ============================================
+    const STATEMENT_ACCOUNTS = {
+        '1111': { sheet: 'Cash in Hand', title: 'Cash in Hand (ZMW)' },
+        '1121': { sheet: 'Bank ZMW', title: 'Bank - ZMW' },
+        '1120': { sheet: 'Bank USD', title: 'Bank - USD (in kwacha)' }
+    };
+
+    async function ensureExcelJsLoaded() {
+        if (window.ExcelJS) return;
+        await new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = 'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';
+            s.onload = resolve;
+            s.onerror = () => reject(new Error('Could not load the Excel library - check your internet connection.'));
+            document.head.appendChild(s);
+        });
+        if (!window.ExcelJS) throw new Error('Excel library failed to load');
+    }
+
+    async function fetchStatementLines(code) {
+        const PAGE_SIZE = 1000;
+        let all = [], offset = 0;
+        while (true) {
+            const { data, error } = await supabaseClient
+                .from('journal_lines')
+                .select('id, debit, credit, description, created_at, journal_entries!inner(entry_date, journal_number, reference, description, status, created_at)')
+                .eq('account_code', code)
+                .eq('journal_entries.status', 'Posted')
+                .order('created_at', { ascending: true })
+                .order('id', { ascending: true })
+                .range(offset, offset + PAGE_SIZE - 1);
+            if (error) throw error;
+            all = all.concat(data || []);
+            if (!data || data.length < PAGE_SIZE) break;
+            offset += PAGE_SIZE;
+        }
+        all.sort((a, b) =>
+            String(a.journal_entries.entry_date).localeCompare(String(b.journal_entries.entry_date)) ||
+            String(a.journal_entries.created_at).localeCompare(String(b.journal_entries.created_at)) ||
+            String(a.created_at).localeCompare(String(b.created_at)));
+        return all;
+    }
+
+    // Supplier name and USD detail for supplier-payment references.
+    async function fetchPaymentNarrations(refs) {
+        const payRefs = [...new Set(refs.filter(r => /^PAY-/.test(r || '')))];
+        const out = {};
+        for (let i = 0; i < payRefs.length; i += 100) {
+            const chunk = payRefs.slice(i, i + 100);
+            const { data: pays } = await supabaseClient.from('payments').select('payment_number, supplier_id, amount_usd, exchange_rate').in('payment_number', chunk);
+            const ids = [...new Set((pays || []).map(p => p.supplier_id).filter(Boolean))];
+            let names = {};
+            if (ids.length) {
+                const { data: sups } = await supabaseClient.from('suppliers').select('id, name').in('id', ids);
+                (sups || []).forEach(s => { names[s.id] = s.name; });
+            }
+            (pays || []).forEach(p => {
+                const usd = Number(p.amount_usd) || 0;
+                out[p.payment_number] = 'Supplier payment - ' + (names[p.supplier_id] || '') +
+                    (usd > 0 ? ` (USD ${usd.toLocaleString('en-US', { minimumFractionDigits: 2 })} @ ${Number(p.exchange_rate)})` : '');
+            });
+        }
+        return out;
+    }
+
+    // Turns raw ledger lines into statement rows (pure function).
+    function buildStatementRows(lines, narr, from, to) {
+        let bf = 0;
+        const rows = [];
+        lines.forEach(l => {
+            const d = l.journal_entries.entry_date;
+            const dr = Number(l.debit) || 0, cr = Number(l.credit) || 0;
+            if (from && d < from) { bf += dr - cr; return; }
+            if (to && d > to) return;
+            const ref = l.journal_entries.reference || l.journal_entries.journal_number || '';
+            const text = narr[ref] || l.journal_entries.description || l.description || '';
+            rows.push({ date: d, ref, text, dr, cr });
+        });
+        return { bf: Math.round(bf * 100) / 100, rows };
+    }
+
+    function buildStatementsWorkbook(ExcelJS, sheets, from, to) {
+        const wb = new ExcelJS.Workbook();
+        const MONEY = '#,##0.00;[Red](#,##0.00);"-"';
+        const today = new Date().toISOString().slice(0, 10);
+        sheets.forEach(sh => {
+            const ws = wb.addWorksheet(sh.sheet, { views: [{ state: 'frozen', ySplit: 4, showGridLines: false }] });
+            ws.getCell('A1').value = 'Griffins Medicals Limited - ' + sh.title;
+            ws.getCell('A1').font = { name: 'Arial', bold: true, size: 14 };
+            ws.getCell('A2').value = `Ledger statement ${from ? 'from ' + from : 'from the start'} ${to ? 'to ' + to : 'to ' + today} - kwacha. Source: ERP general ledger, not the bank's own statement.`;
+            ws.getCell('A2').font = { name: 'Arial', size: 10, color: { argb: 'FF475569' } };
+            const heads = ['Date', 'Reference', 'Description', 'Money in (K)', 'Money out (K)', 'Balance (K)', 'On statement? (Y/N)', 'Statement ref / note'];
+            const hr = ws.getRow(4);
+            heads.forEach((h, i) => {
+                const c = hr.getCell(i + 1);
+                c.value = h;
+                c.font = { name: 'Arial', bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F2937' } };
+                c.alignment = { horizontal: i > 2 ? 'center' : 'left', vertical: 'middle', wrapText: true };
+            });
+            hr.height = 30;
+            let r = 5, bal = 0;
+            const first = r;
+            const put = (row, isBF) => {
+                const x = ws.getRow(r);
+                if (isBF) {
+                    x.getCell(1).value = from ? new Date(from + 'T00:00:00') : null;
+                    x.getCell(2).value = 'B/F';
+                    x.getCell(3).value = 'Balance brought forward';
+                    bal = row.amount;
+                    x.getCell(6).value = { formula: 'D' + r + '-E' + r, result: bal };
+                    x.getCell(4).value = bal >= 0 ? bal : null; x.getCell(5).value = bal < 0 ? -bal : null;
+                    x.getCell(6).value = { formula: 'D' + r + '-E' + r, result: bal };
+                } else {
+                    x.getCell(1).value = new Date(row.date + 'T00:00:00');
+                    x.getCell(2).value = row.ref;
+                    x.getCell(3).value = row.text;
+                    x.getCell(4).value = row.dr || null;
+                    x.getCell(5).value = row.cr || null;
+                    bal = Math.round((bal + row.dr - row.cr) * 100) / 100;
+                    x.getCell(6).value = { formula: (r === first ? '' : 'F' + (r - 1) + '+') + 'D' + r + '-E' + r, result: bal };
+                }
+                x.getCell(1).numFmt = 'dd-mmm-yyyy';
+                for (let c = 1; c <= 8; c++) {
+                    const cell = x.getCell(c);
+                    cell.font = { name: 'Arial', size: 10, bold: c === 6, color: c === 4 ? { argb: 'FF15803D' } : c === 5 ? { argb: 'FFB91C1C' } : undefined };
+                    cell.border = { bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } } };
+                    if (c >= 4 && c <= 6) cell.numFmt = MONEY;
+                    if (c >= 7) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF9C3' } };
+                }
+                x.getCell(7).alignment = { horizontal: 'center' };
+                r++;
+            };
+            if (from && Math.abs(sh.bf) > 0.004) put({ amount: sh.bf }, true);
+            sh.rows.forEach(row => put(row, false));
+            const last = r - 1;
+            const t = r + 1;
+            const tr = ws.getRow(t);
+            tr.getCell(3).value = 'TOTALS / CLOSING BALANCE';
+            const sumIn = sh.rows.reduce((s, x) => s + x.dr, 0) + (sh.bf > 0 && from ? sh.bf : 0);
+            const sumOut = sh.rows.reduce((s, x) => s + x.cr, 0) + (sh.bf < 0 && from ? -sh.bf : 0);
+            tr.getCell(4).value = last >= first ? { formula: `SUM(D${first}:D${last})`, result: sumIn } : 0;
+            tr.getCell(5).value = last >= first ? { formula: `SUM(E${first}:E${last})`, result: sumOut } : 0;
+            tr.getCell(6).value = { formula: `D${t}-E${t}`, result: Math.round((sumIn - sumOut) * 100) / 100 };
+            for (let c = 1; c <= 8; c++) {
+                const cell = tr.getCell(c);
+                cell.font = { name: 'Arial', size: 10, bold: true };
+                cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+                if (c >= 4 && c <= 6) cell.numFmt = MONEY;
+            }
+            [13, 22, 78, 16, 16, 16, 14, 32].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+            ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '4:4' };
+        });
+        return wb;
+    }
+
+    window.downloadStatements = async function (which) {
+        const from = document.getElementById('stmtFrom')?.value || '';
+        const to = document.getElementById('stmtTo')?.value || '';
+        if (from && to && from > to) { showToast('The "From" date is after the "To" date.', 'error'); return; }
+        const codes = which === 'all' ? ['1111', '1121', '1120'] : [which];
+        const btns = document.querySelectorAll('.stmt-btn');
+        btns.forEach(b => { b.disabled = true; });
+        try {
+            showToast('Preparing the statement...', 'success');
+            await ensureExcelJsLoaded();
+            const sheets = [];
+            for (const code of codes) {
+                const lines = await fetchStatementLines(code);
+                const narr = await fetchPaymentNarrations(lines.map(l => l.journal_entries.reference));
+                const built = buildStatementRows(lines, narr, from, to);
+                sheets.push({ ...STATEMENT_ACCOUNTS[code], ...built });
+            }
+            const wb = buildStatementsWorkbook(window.ExcelJS, sheets, from, to);
+            const buffer = await wb.xlsx.writeBuffer();
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            const stamp = new Date().toISOString().slice(0, 10);
+            a.download = (which === 'all' ? 'Cash_and_Bank_Statements' : 'Statement_' + STATEMENT_ACCOUNTS[which].sheet.replace(/ /g, '_')) + '_' + (from || 'start') + '_to_' + (to || stamp) + '.xlsx';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            showToast('Statement downloaded.', 'success');
+        } catch (error) {
+            console.error('Statement download failed:', error);
+            showToast('Could not create the statement: ' + (error.message || error), 'error');
+        } finally {
+            btns.forEach(b => { b.disabled = false; });
+        }
+    };
+
+    // ============================================
     // EVENT LISTENERS
     // ============================================
 

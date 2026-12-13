@@ -162,35 +162,140 @@
     // posted one, matching standard accounting practice, and is used by
     // both edit (reverse old + post new) and delete (reverse only).
     // ============================================
+    // Number of "live" journals for an expense = original entries minus
+    // reversals. 0 (or less) means the expense has NO working accounting entry.
+    async function countLiveExpenseEntries(txNumber) {
+        const { data, error } = await supabaseClient
+            .from('journal_entries')
+            .select('id, description, status')
+            .eq('reference', txNumber)
+            .neq('status', 'Voided');
+        if (error) throw error;
+        const rows = data || [];
+        const rev = rows.filter(e => (e.description || '').startsWith('Reversal of expense entry -')).length;
+        return { live: rows.length - rev, total: rows.length };
+    }
+
+    // Returns true when the expense ends up with its journal, false when it
+    // could not be posted. Safe to call twice: it never posts a second entry
+    // for an expense that already has one. Retries up to 3 times and checks
+    // that the journal LINES really saved (before, a failed lines insert was
+    // ignored and left an empty journal / no entry at all).
     async function createExpenseGLEntry(txNumber, date, account, category, amount) {
+        const expenseAccountCode = CATEGORY_ACCOUNT_CODES[category] || CATEGORY_ACCOUNT_CODES['Other'];
+        const cashBankCode = getCashBankAccountCode(account);
+        let lastError = null;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+            let journalId = null;
+            try {
+                if (attempt > 1) {
+                    try { await supabaseClient.auth.refreshSession(); } catch (e) { /* ignore */ }
+                    await new Promise(r => setTimeout(r, 400 * attempt));
+                }
+                const { live, total } = await countLiveExpenseEntries(txNumber);
+                if (live > 0) return true; // already posted
+                const suffix = (total === 0 ? '-J' : `-J${total + 1}`) + (attempt > 1 ? `-r${attempt}` : '');
+                const { data: journalData, error: jError } = await supabaseClient
+                    .from('journal_entries')
+                    .insert([{
+                        entry_date: date,
+                        reference: txNumber,
+                        description: `Expense: ${category} (${txNumber})`,
+                        journal_number: `${txNumber}${suffix}`,
+                        status: 'Posted',
+                        created_at: new Date().toISOString()
+                    }])
+                    .select();
+                if (jError) throw jError;
+                journalId = journalData[0].id;
+
+                const { error: lError } = await supabaseClient.from('journal_lines').insert([
+                    { journal_entry_id: journalId, account_code: expenseAccountCode, description: `${category} expense - ${txNumber}`, debit: amount, credit: 0 },
+                    { journal_entry_id: journalId, account_code: cashBankCode, description: `Paid via ${account} - ${txNumber}`, debit: 0, credit: amount }
+                ]);
+                if (lError) throw lError;
+
+                console.log(`✅ Expense GL entry created for ${txNumber}: ZK${amount.toFixed(2)} (${category}, via ${account}) [attempt ${attempt}]`);
+                return true;
+            } catch (error) {
+                lastError = error;
+                console.error(`Expense GL entry attempt ${attempt} failed for ${txNumber}:`, error);
+                if (journalId) {
+                    // never leave a journal without its lines
+                    try { await supabaseClient.from('journal_entries').update({ status: 'Voided' }).eq('id', journalId); } catch (e) { /* ignore */ }
+                }
+            }
+        }
+        console.error('Error creating expense GL entry (gave up):', lastError);
+        alert(`WARNING: expense ${txNumber} was saved, but its ACCOUNTING ENTRY FAILED.\n\nThe books are NOT correct for it yet. A red bar at the top of this page will list it - press "Post entry now" there.`);
+        return false;
+    }
+
+    // Red bar: expenses (last 180 days) that have no working journal entry.
+    async function checkExpensesWithoutEntries() {
+        const bar = document.getElementById('expUnpostedWarning');
+        if (!bar) return;
         try {
-            const expenseAccountCode = CATEGORY_ACCOUNT_CODES[category] || CATEGORY_ACCOUNT_CODES['Other'];
-            const cashBankCode = getCashBankAccountCode(account);
+            const since = new Date(Date.now() - 180 * 86400000).toISOString().split('T')[0];
+            const { data: exps, error } = await supabaseClient
+                .from('cash_transactions')
+                .select('id, transaction_number, transaction_date, amount, account, expense_category, description')
+                .eq('type', 'Payment')
+                .not('expense_category', 'is', null)
+                .gte('transaction_date', since)
+                .order('transaction_date', { ascending: false });
+            if (error) throw error;
+            const list = exps || [];
+            const refs = list.map(e => e.transaction_number).filter(Boolean);
+            const liveByRef = {};
+            for (let i = 0; i < refs.length; i += 100) {
+                const chunk = refs.slice(i, i + 100);
+                const { data: js, error: jErr } = await supabaseClient
+                    .from('journal_entries')
+                    .select('reference, description, status')
+                    .in('reference', chunk)
+                    .neq('status', 'Voided');
+                if (jErr) throw jErr;
+                (js || []).forEach(j => {
+                    const isRev = (j.description || '').startsWith('Reversal of expense entry -');
+                    liveByRef[j.reference] = (liveByRef[j.reference] || 0) + (isRev ? -1 : 1);
+                });
+            }
+            const missing = list.filter(e => (liveByRef[e.transaction_number] || 0) <= 0);
+            if (missing.length === 0) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+            const total = missing.reduce((s, e) => s + (parseFloat(e.amount) || 0), 0);
+            bar.innerHTML = `
+                <div style="font-weight:700;margin-bottom:6px;"><i class="fa-solid fa-triangle-exclamation"></i>
+                    ${missing.length} expense${missing.length === 1 ? '' : 's'} (ZK ${formatNumber(total)}) saved WITHOUT an accounting entry - the books are wrong until this is fixed.</div>
+                ${missing.map(e => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:4px 0;border-top:1px solid #fecaca;">
+                    <span><b>${e.transaction_number}</b> &middot; ${e.transaction_date} &middot; ${e.expense_category} &middot; ${e.account} &middot; ZK ${formatNumber(parseFloat(e.amount) || 0)}</span>
+                    <button class="btn btn-outline" style="padding:2px 10px;" onclick="repostExpenseEntry('${e.id}')">Post entry now</button>
+                </div>`).join('')}`;
+            bar.style.display = 'block';
+        } catch (e) {
+            console.warn('Could not check expenses without entries:', e);
+        }
+    }
 
-            const journal = {
-                entry_date: date,
-                reference: txNumber,
-                description: `Expense: ${category} (${txNumber})`,
-                journal_number: `EXP-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
-                status: 'Posted',
-                created_at: new Date().toISOString()
-            };
-
-            const { data: journalData, error: jError } = await supabaseClient
-                .from('journal_entries')
-                .insert([journal])
-                .select();
-            if (jError) throw jError;
-
-            await supabaseClient.from('journal_lines').insert([
-                { journal_entry_id: journalData[0].id, account_code: expenseAccountCode, description: `${category} expense - ${txNumber}`, debit: amount, credit: 0 },
-                { journal_entry_id: journalData[0].id, account_code: cashBankCode, description: `Paid via ${account} - ${txNumber}`, debit: 0, credit: amount }
-            ]);
-
-            console.log(`✅ Expense GL entry created for ${txNumber}: ZK${amount.toFixed(2)} (${category}, via ${account})`);
-        } catch (error) {
-            console.error('Error creating expense GL entry:', error);
-            showToast('Expense saved, but the accounting entry failed -- please check manually.', 'warning');
+    async function repostExpenseEntry(txId) {
+        try {
+            const { data: rec, error } = await supabaseClient
+                .from('cash_transactions').select('*').eq('id', txId).maybeSingle();
+            if (error || !rec) { alert('Could not load that expense.'); return; }
+            const amount = parseFloat(rec.amount) || 0;
+            const recDate = rec.transaction_date;
+            const ageDays = (Date.now() - new Date(recDate).getTime()) / 86400000;
+            const postDate = ageDays <= 7 ? recDate : new Date().toISOString().split('T')[0];
+            const accCode = CATEGORY_ACCOUNT_CODES[rec.expense_category] || CATEGORY_ACCOUNT_CODES['Other'];
+            const payCode = getCashBankAccountCode(rec.account);
+            if (!confirm(`Post the missing accounting entry for ${rec.transaction_number}?\n\nDr ${accCode} (${rec.expense_category})  ZK ${formatNumber(amount)}\nCr ${payCode} (${rec.account})  ZK ${formatNumber(amount)}\nDated ${postDate}${postDate !== recDate ? ' (the expense date is older than 7 days, so today is used)' : ''}\n\nPress OK ONLY if the money really came out of ${rec.account}.`)) return;
+            await ensureChartOfAccounts();
+            const ok = await createExpenseGLEntry(rec.transaction_number, postDate, rec.account, rec.expense_category, amount);
+            if (ok) showToast('Accounting entry posted.', 'success');
+            await checkExpensesWithoutEntries();
+        } catch (e) {
+            console.error('repostExpenseEntry failed:', e);
+            alert('Could not post the entry: ' + (e.message || e));
         }
     }
 
@@ -845,9 +950,10 @@
                 result = data;
 
                 await ensureChartOfAccounts();
-                await createExpenseGLEntry(txNumber, date, account, category, amount);
+                const glOkEdit = await createExpenseGLEntry(txNumber, date, account, category, amount);
 
-                showToast('Expense updated successfully!', 'success');
+                if (glOkEdit) showToast('Expense updated successfully!', 'success');
+                else showToast('Expense updated, but its accounting entry FAILED - see the red bar.', 'error');
             } else {
                 txData.created_at = new Date().toISOString();
                 const { data, error } = await supabaseClient
@@ -859,9 +965,10 @@
                 result = data;
 
                 await ensureChartOfAccounts();
-                await createExpenseGLEntry(txNumber, date, account, category, amount);
+                const glOkNew = await createExpenseGLEntry(txNumber, date, account, category, amount);
 
-                showToast('Expense recorded successfully!', 'success');
+                if (glOkNew) showToast('Expense recorded successfully!', 'success');
+                else showToast('Expense saved, but its accounting entry FAILED - see the red bar.', 'error');
             }
 
             closeModal('expenseModal');
@@ -921,6 +1028,7 @@
         await loadExpenses();
         renderStats();
         renderExpenses();
+        checkExpensesWithoutEntries();
     }
 
     // ============================================
@@ -1098,6 +1206,7 @@
     window.showToast = showToast;
     window.updateExpenseSummary = updateExpenseSummary;
     window.updateExpenseCurrencySymbol = updateExpenseCurrencySymbol;
+    window.repostExpenseEntry = repostExpenseEntry;
 
     // ============================================
     // INITIALIZE
@@ -1107,6 +1216,7 @@
     renderStats();
     renderExpenses();
     setupEventListeners();
+    checkExpensesWithoutEntries();
 
     console.log("✅ Expense Management initialized successfully!");
     console.log(`💳 ${state.expenses.length} expenses loaded`);

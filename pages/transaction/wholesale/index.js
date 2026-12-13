@@ -1479,7 +1479,7 @@
         try {
             let dbQuery = supabaseClient
                 .from('sales')
-                .select('id, sale_id, created_at, grand_total, status, is_quotation, customer_data, client_type')
+                .select('id, sale_id, created_at, grand_total, status, is_quotation, customer_data, client_type, credit_status, credited_amount')
                 .eq('client_type', 'WHOLESALE')
                 .order('created_at', { ascending: false })
                 .limit(20);
@@ -1516,6 +1516,7 @@
         }
 
         const isAdmin = currentUserRole === 'Admin';
+        const canCredit = currentUserRole === 'Admin' || currentUserRole === 'Manager';
 
         resultsEl.innerHTML = results.map(r => {
             const isQuotation = r.is_quotation;
@@ -1541,15 +1542,15 @@
             ` : `
                 <button class="search-view-btn" data-id="${r.id}" style="background:#2563eb; color:white; border:none; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:0.75rem;"><i class="fa-solid fa-eye"></i> View</button>
                 ${printBtn}
-                <button class="search-edit-btn" data-id="${r.id}" style="background:#f59e0b; color:white; border:none; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:0.75rem;"><i class="fa-solid fa-pen"></i> Edit</button>
-                ${isAdmin ? `<button class="search-delete-btn" data-id="${r.id}" data-sale-number="${r.sale_id}" style="background:#dc2626; color:white; border:none; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:0.75rem;"><i class="fa-solid fa-trash"></i> Delete</button>` : ''}
+                ${r.credit_status ? '' : `<button class="search-edit-btn" data-id="${r.id}" style="background:#f59e0b; color:white; border:none; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:0.75rem;"><i class="fa-solid fa-pen"></i> Edit</button>`}
+                ${canCredit && r.credit_status !== 'FULL' ? `<button class="search-credit-btn" data-id="${r.id}" style="background:#dc2626; color:white; border:none; padding:5px 12px; border-radius:4px; cursor:pointer; font-size:0.75rem;"><i class="fa-solid fa-rotate-left"></i> Credit Note</button>` : ''}
             `;
 
             return `
                 <div style="padding:12px; margin-bottom:8px; background:#f8fafc; border-radius:6px; border:1px solid #e2e8f0;">
                     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                         <div>
-                            <span style="font-weight:600;">${r.sale_id}</span> ${typeLabel}
+                            <span style="font-weight:600;">${r.sale_id}</span> ${typeLabel} ${r.credit_status ? `<span style="background:#fee2e2; color:#991b1b; padding:2px 10px; border-radius:10px; font-size:0.7rem; font-weight:600;">${r.credit_status === 'FULL' ? 'CREDITED' : 'PART-CREDITED'} K${(r.credited_amount || 0).toFixed(2)}</span>` : ''}
                             <div style="font-size:0.8rem; color:#64748b; margin-top:2px;">${customerName} &middot; ${date} &middot; K${(r.grand_total || 0).toFixed(2)}</div>
                         </div>
                         <div style="display:flex; gap:6px;">${actions}</div>
@@ -1576,8 +1577,10 @@
                 document.getElementById('wholesaleSearchModal').style.display = 'none';
             });
         });
-        resultsEl.querySelectorAll('.search-delete-btn').forEach(btn => {
-            btn.addEventListener('click', () => deleteSaleRecord(btn.dataset.id, btn.dataset.saleNumber));
+        resultsEl.querySelectorAll('.search-credit-btn').forEach(btn => {
+            btn.addEventListener('click', () => openCreditNoteModal(btn.dataset.id, {
+                onDone: () => searchSalesRecords(document.getElementById('wholesaleSearchInput')?.value || '')
+            }));
         });
     }
 
@@ -1753,6 +1756,11 @@
 
     async function loadSaleByIdForEdit(id) {
         try {
+            const { data: creditCheck } = await supabaseClient.from('sales').select('credit_status').eq('id', id).maybeSingle();
+            if (creditCheck && creditCheck.credit_status) {
+                alert('This invoice already has a credit note, so it can no longer be edited. Issue another credit note, or make a new invoice.');
+                return;
+            }
             const saleData = await fetchSaleDataById(id);
             if (!saleData) { alert('Could not find that sale.'); return; }
             await loadWholesaleForEdit(saleData);
@@ -1798,6 +1806,10 @@
     // to it is NOT deleted -- the receipt would be left pointing at nothing;
     // reverse the receipt first. Admin-only, checked both in the UI and here.
     async function deleteSaleRecord(id, saleNumber) {
+        // Invoices are never deleted any more -- a deleted sale leaves nothing to audit.
+        // Use a Credit Note (Search Invoices > Credit Note) instead.
+        alert('Invoices can no longer be deleted. Please issue a Credit Note instead (Search Invoices > Credit Note).');
+        return;
         if (currentUserRole !== 'Admin') {
             alert('Only an Admin can delete a sale record.');
             return;

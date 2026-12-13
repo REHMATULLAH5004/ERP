@@ -111,7 +111,7 @@
     
                     const { data: sale, error: saleError } = await supabaseClient
                         .from('sales')
-                        .select('id, grand_total, customer_data, status')
+                        .select('id, grand_total, credited_amount, customer_data, status')
                         .eq('claim_number', claim.claimNumber)
                         .maybeSingle();
     
@@ -257,7 +257,7 @@
                             amount_paid: amountPaid,
                             payment_date: settlementDate,
                             payment_method: 'Bank Transfer',
-                            status: amountPaid >= sale.grand_total ? 'paid' : 'partial',
+                            status: amountPaid >= ((sale.grand_total || 0) - (sale.credited_amount || 0)) ? 'paid' : 'partial',
                             customer_id: customerId
                         };
     
@@ -665,7 +665,19 @@
                 // after that -- currently ~252 of them, including Lusaka's.
                 const data = await fetchAllRows('sales', '*', 'created_at', true);
 
-                state.sales = data || [];
+                // Credit notes: every page below works on what is still owed, so
+                // grand_total becomes the NET of credit notes (gross_total keeps the
+                // original invoice amount for the statement).
+                state.sales = (data || []).map(sx => {
+                    const cr = Number(sx.credited_amount) || 0;
+                    return cr ? Object.assign({}, sx, { gross_total: sx.grand_total, grand_total: (Number(sx.grand_total) || 0) - cr }) : sx;
+                });
+                try {
+                    state.saleCreditNotes = (await fetchAllRows('sale_credit_notes', '*', 'created_at', true)) || [];
+                } catch (cnErr) {
+                    console.warn('Could not load credit notes:', cnErr);
+                    state.saleCreditNotes = [];
+                }
 
                 console.log(`✅ Loaded ${state.sales.length} total sales`);
                 return state.sales;
@@ -2965,7 +2977,8 @@
 
             // ---- invoices (sales) ----
             (customerData.sales || []).forEach(sale => {
-                const amount = round2(sale.grand_total || 0);
+                const amount = round2(sale.gross_total != null ? sale.gross_total : (sale.grand_total || 0));
+                const netAmount = round2(sale.grand_total || 0);
                 const invoiceNumber = sale.sale_id || ('INV-' + String(sale.id).slice(0, 8));
                 const invoiceKey = statementDateKey(sale.created_at);
                 const links = allLinks.filter(ri => ri.sale_id === sale.id && !ri.is_opening_balance);
@@ -2979,10 +2992,36 @@
                         isOpening: false, isPayment: false,
                         invoiceNumber: invoiceNumber,
                         invoiceRefs: [{ label: invoiceNumber, saleId: sale.id }],
-                        paidSoFar: paidAmount, remaining: round2(amount - paidAmount),
+                        paidSoFar: paidAmount, remaining: round2(netAmount - paidAmount),
                         paidOn: paidOnText(links)
                     }
                 });
+            });
+
+            // ---- credit notes: reduce the invoice; a refund paid back out is owed again ----
+            const customerSaleIds = new Set((customerData.sales || []).map(sx => sx.id));
+            (state.saleCreditNotes || []).filter(cn => customerSaleIds.has(cn.sale_id)).forEach(cn => {
+                const cnKey = statementDateKey(cn.created_at);
+                const cnStamp = new Date(cn.created_at || 0).getTime() || 0;
+                const cnAmt = round2(cn.total_amount || 0);
+                const refund = round2(cn.refund_amount || 0);
+                const refs = [{ label: cn.sale_number, saleId: cn.sale_id }];
+                if (cnAmt > 0) {
+                    events.push({
+                        key: cnKey, order: 2, seq: seq++, stamp: cnStamp,
+                        row: { type: 'Credit Note', reference: cn.credit_note_number, notes: cn.reason || '',
+                               due: 0, amount: -cnAmt, credit: cnAmt, isOpening: false, isPayment: true,
+                               invoiceNumber: cn.sale_number, invoiceRefs: refs }
+                    });
+                }
+                if (refund > 0) {
+                    events.push({
+                        key: cnKey, order: 3, seq: seq++, stamp: cnStamp,
+                        row: { type: 'Refund paid', reference: cn.credit_note_number,
+                               due: refund, amount: refund, isOpening: false, isPayment: false,
+                               invoiceNumber: cn.sale_number, invoiceRefs: refs, paidSoFar: 0, remaining: 0, paidOn: '' }
+                    });
+                }
             });
 
             // ---- receipts (one row per receipt) ----
@@ -3184,7 +3223,7 @@
                 const cust = sale.customer_data || {};
                 const paidLinks = (state.customerReceiptInvoices || []).filter(ri => ri.sale_id === sale.id && !ri.is_opening_balance);
                 const paid = paidLinks.reduce((sum, ri) => sum + (parseFloat(ri.amount_paid) || 0), 0);
-                const grand = parseFloat(sale.grand_total) || 0;
+                const grand = (sale.gross_total != null ? (parseFloat(sale.grand_total) || 0) : (parseFloat(sale.grand_total) || 0) - (parseFloat(sale.credited_amount) || 0)) || 0;
                 const num = v => 'ZK' + formatNumber(parseFloat(v) || 0);
                 const payType = (sale.payment && sale.payment.type) || '-';
                 const detail = (label, value) => `<div style="display:flex; justify-content:space-between; gap:16px; padding:6px 0; border-bottom:1px solid #f1f5f9;"><span style="color:#64748b;">${label}</span><span style="text-align:right;">${value}</span></div>`;
