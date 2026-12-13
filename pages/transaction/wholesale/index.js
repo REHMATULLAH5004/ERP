@@ -2505,7 +2505,59 @@
     // 🔥 ADDED: "Product Name (Generic Name)" label for printed invoices and
     // quotations. Falls back to the plain name when there is no generic name
     // or when the generic name is just the product name repeated.
-    function itemLabelWithGeneric(item) {
+    
+// PRINT FIT v3: logo + helper that tidies the print window before printing.
+const WHOLESALE_LOGO_URL = window.location.origin + '/assets/images/griffins-pharmaceuticals-logo.png';
+
+function preparePrintPages(win, done) {
+    const doc = win.document;
+    const finish = () => {
+        try {
+            doc.querySelectorAll('.copy-page').forEach(page => {
+                // put the INVOICE title on the right of the logo header
+                const header = page.querySelector('.doc-header');
+                const title = page.querySelector('.doc-title-row');
+                if (header && title && title.parentNode === page) header.appendChild(title);
+                // keep totals + payment info + signature boxes together
+                const totals = page.querySelector('.totals-box');
+                if (totals) {
+                    let start = totals;
+                    while (start.parentNode !== page) start = start.parentNode;
+                    const wrap = doc.createElement('div');
+                    wrap.className = 'invoice-end';
+                    page.insertBefore(wrap, start);
+                    let n = start;
+                    while (n) { const next = n.nextSibling; wrap.appendChild(n); n = next; }
+                }
+            });
+            // a copy that is only slightly too tall is shrunk to fit ONE A4 page
+            const probe = doc.createElement('div');
+            probe.style.cssText = 'position:absolute;visibility:hidden;height:277mm;width:1px';
+            doc.body.appendChild(probe);
+            const pageH = probe.offsetHeight;
+            probe.remove();
+            doc.querySelectorAll('.copy-page').forEach(page => {
+                const h = page.scrollHeight;
+                if (pageH && h > pageH * 0.985 && h <= pageH * 1.3) {
+                    page.style.zoom = (pageH * 0.975 / h).toFixed(3);
+                }
+            });
+        } catch (e) { console.warn('print tidy skipped', e); }
+        done();
+    };
+    const imgs = Array.from(doc.images || []).filter(i => !i.complete);
+    if (!imgs.length) { finish(); return; }
+    let pending = imgs.length, fired = false;
+    const once = () => { if (!fired) { fired = true; finish(); } };
+    imgs.forEach(i => {
+        const dec = () => { if (--pending <= 0) once(); };
+        i.addEventListener('load', dec);
+        i.addEventListener('error', dec);
+    });
+    setTimeout(once, 4000);
+}
+
+function itemLabelWithGeneric(item) {
         const name = item.product_name || '';
         const generic = (item.generic_name || '').trim();
         if (!generic || generic.toLowerCase() === name.trim().toLowerCase()) return name;
@@ -2539,11 +2591,13 @@
 
                 <div class="doc-header">
                     <div class="company-block">
-                        <h1>${companySettings.wholesale_company_name}</h1>
+                    <img class="brand-logo" src="${WHOLESALE_LOGO_URL}" alt="${companySettings.wholesale_company_name}">
+                    <div class="company-text">
                         <p>${companySettings.address}</p>
                         <p>Phone: ${companySettings.phone} | ZAMRA: ${companySettings.wholesale_zamra_number}${companySettings.wholesale_tpin_number ? ` | TPIN: ${companySettings.wholesale_tpin_number}` : ''}</p>
                     </div>
                 </div>
+            </div>
 
                 <div class="doc-title-row">
                     <div class="doc-title">
@@ -2569,24 +2623,26 @@
                     </div>
                 </div>
 
-                <table>
+                <table class="inv-table">
                     <thead>
                         <tr>
                             <th>Description</th>
-                            <th>Batch</th>
-                            <th class="text-center">Qty</th>
-                            <th class="text-right">Unit Price</th>
-                            <th class="text-right">Total</th>
+                    <th>Batch (Expiry)</th>
+                    <th class="text-center">Pack Size</th>
+                    <th class="text-right">Unit Price</th>
+                    <th class="text-center">Qty</th>
+                    <th class="text-right">Total</th>
                         </tr>
                     </thead>
                     <tbody>
                         ${saleData.items.map(item => `
                             <tr>
                                 <td>${itemLabelWithGeneric(item)}</td>
-                                <td>${cleanBatchDisplay(item.batch_number)}</td>
-                                <td class="text-center">${item.qty} ${item.pack_size}</td>
-                                <td class="text-right">K${item.rate.toFixed(2)}</td>
-                                <td class="text-right">K${item.total.toFixed(2)}</td>
+                    <td>${cleanBatchDisplay(item.batch_number)}${item.expiry ? ' (' + item.expiry + ')' : ''}</td>
+                    <td class="text-center">${item.pack_size || '-'}</td>
+                    <td class="text-right">K${item.rate.toFixed(2)}</td>
+                    <td class="text-center">${item.qty}</td>
+                    <td class="text-right">K${item.total.toFixed(2)}</td>
                             </tr>
                         `).join('')}
                     </tbody>
@@ -2937,7 +2993,41 @@
                 .payment-info p { margin: 0 0 12px; line-height: 1.6; }
 
                 @media print { body { margin: 0; padding: 15px; } }
-            </style>
+
+        /* ===== PRINT FIT v3: black & white, logo header, A4, signatures stay with totals ===== */
+        @page { size: A4; margin: 10mm; }
+        html, body { background: #fff; }
+        body { padding: 0 !important; margin: 0 auto !important; max-width: 190mm !important; color: #000 !important; font-size: 12px; }
+        .copy-page, .copy-page * { color: #000 !important; background: #fff !important; background-image: none !important; box-shadow: none !important; text-shadow: none !important; }
+        .copy-page [style*="border-top"] { border-top-color: #000 !important; }
+        .copy-label { display: table; margin: 0 0 6px auto; text-align: right; border: 1.5px solid #000; padding: 2px 10px; font-size: 0.7rem; letter-spacing: 0.12em; }
+        .doc-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 10px; }
+        .company-block { display: flex; align-items: center; gap: 14px; }
+        .brand-logo { width: 150px; height: auto; flex: none; display: block; }
+        .company-text p { margin: 2px 0 0; font-size: 0.78rem; line-height: 1.35; }
+        .company-text p:first-child { font-weight: bold; font-size: 0.85rem; }
+        .doc-title-row { margin: 0; }
+        .doc-title { font-size: 1.9rem; letter-spacing: 0.05em; }
+        .quotation-badge { border: 1.5px solid #000; }
+        .info-row { margin-bottom: 12px; }
+        .info-box { border: 1.5px solid #000; border-radius: 0; padding: 8px 12px; line-height: 1.6; }
+        .bill-to { line-height: 1.5; }
+        table { margin-bottom: 12px; }
+        th { border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 7px 8px; }
+        td { border-bottom: 1px solid #000; padding: 7px 8px; vertical-align: top; }
+        thead { display: table-header-group; }
+        tr { break-inside: avoid; page-break-inside: avoid; }
+        .inv-table th:nth-child(2), .inv-table td:nth-child(2) { width: 22%; }
+        .inv-table th:nth-child(3), .inv-table td:nth-child(3) { width: 9%; }
+        .inv-table th:nth-child(4), .inv-table td:nth-child(4) { width: 13%; }
+        .inv-table th:nth-child(5), .inv-table td:nth-child(5) { width: 8%; }
+        .inv-table th:nth-child(6), .inv-table td:nth-child(6) { width: 14%; }
+        .totals-box { margin-bottom: 12px; }
+        .totals-row.grand { border: 2.5px solid #000; font-weight: bold; margin-top: 4px; }
+        .payment-info p { margin: 3px 0 8px; line-height: 1.45; }
+        .invoice-end { break-inside: avoid; page-break-inside: avoid; }
+        
+        </style>
         </head>
         <body>
             ${buildWholesaleCopyHTML(saleData, 'CUSTOMER')}
@@ -2951,7 +3041,7 @@
         const printWindow = window.open('', '_blank', 'width=800,height=600');
         printWindow.document.write(printContent);
         printWindow.document.close();
-        printWindow.print();
+        preparePrintPages(printWindow, () => printWindow.print());
     }
 
     // ============================================
