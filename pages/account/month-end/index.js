@@ -45,7 +45,7 @@
         document.querySelectorAll('.me-pane').forEach(p => p.style.display = 'none');
         $('meTab_' + tab).style.display = 'block';
         document.querySelectorAll('.me-tab').forEach(b => { b.classList.toggle('btn-primary', b.dataset.tab === tab); b.classList.toggle('btn-outline', b.dataset.tab !== tab); });
-        if (tab === 'bank') loadBank(); if (tab === 'returns') loadReturns(); if (tab === 'collect') loadNotes(); if (tab === 'accr') loadAccruals();
+        if (tab === 'bank') loadBank(); if (tab === 'returns') loadReturns(); if (tab === 'collect') loadNotes(); if (tab === 'accr') loadAccruals(); if (tab === 'fx') loadFx();
     };
 
     // ============================================
@@ -325,6 +325,120 @@
                 { account: '2180', debit: data.total_amount, credit: 0 }, { account: from, debit: 0, credit: data.total_amount }]);
             await supabaseClient.from('accrual_prepayments').update({ status: 'Completed' }).eq('id', id);
             loadAccruals();
+        } catch (e) { dbError(e); }
+    };
+
+    // ============================================
+    // USD REVALUATION (supplier payables)
+    // At month-end every open USD payable is restated at that day's rate.
+    // The difference is booked as an UNREALISED exchange loss/gain and is
+    // reversed automatically on the 1st of the next month, so when the
+    // supplier is finally paid the payment screen books the full real
+    // difference once (booked rate -> payment rate). Never counted twice.
+    // ============================================
+    const FX_OPENING_RATE = 19.50;   // rate the supplier opening balances were loaded at
+    // Ocean's opening payable was already restated to 20.50 by a one-off journal on 31 Oct 2026 (FX-REVAL-20261031).
+    const FX_CARRY_OVERRIDE = { 'Ocean Pharmaceuticals Limited': 20.50 };
+    let fxPreview = null;
+
+    // Pure calculation -- everything it needs is passed in.
+    function computeReval(suppliers, payables, allocs, date, rate) {
+        const name = {}; suppliers.forEach(s => { name[s.id] = s.name; });
+        const rows = {};
+        const add = (sid, usd, carry) => {
+            if (usd <= 0.005) return;
+            const r = rows[sid] || (rows[sid] = { supplier: name[sid] || '?', usd: 0, carried: 0, restated: 0, items: 0 });
+            r.usd = r2(r.usd + usd); r.carried = r2(r.carried + usd * carry); r.restated = r2(r.restated + usd * rate); r.items++;
+        };
+        // payments dated AFTER the revaluation date give their amount back, so the figure is the balance as at that date
+        const paidAfter = {}, openingPaidTo = {};
+        allocs.forEach(a => {
+            if (a.currency && a.currency !== 'USD') return;
+            if (a.is_opening_balance) {
+                if ((a.payment_date || '') <= date) openingPaidTo[a.supplier_id] = (openingPaidTo[a.supplier_id] || 0) + num(a.amount_paid);
+            } else if (a.payable_id && (a.payment_date || '') > date) {
+                paidAfter[a.payable_id] = (paidAfter[a.payable_id] || 0) + num(a.amount_paid);
+            }
+        });
+        payables.forEach(p => {
+            if (p.currency !== 'USD' || (p.invoice_date || '') > date) return;
+            const left = Math.min(num(p.total_amount), num(p.amount_remaining) + (paidAfter[p.id] || 0));
+            add(p.supplier_id, left, num(p.exchange_rate) > 0 ? num(p.exchange_rate) : rate);
+        });
+        suppliers.forEach(s => {
+            const open = num(s.opening_balance_usd) - (openingPaidTo[s.id] || 0);
+            const carry = FX_CARRY_OVERRIDE[s.name] != null ? FX_CARRY_OVERRIDE[s.name] : FX_OPENING_RATE;
+            add(s.id, open, carry);
+        });
+        const list = Object.values(rows).map(r => ({ ...r, delta: r2(r.restated - r.carried) })).sort((a, b) => a.supplier.localeCompare(b.supplier));
+        const total = r2(list.reduce((t, r) => t + r.delta, 0));
+        return { rows: list, total, usd: r2(list.reduce((t, r) => t + r.usd, 0)) };
+    }
+
+    const fxRef = date => 'FX-REVAL-AP-' + date.replace(/-/g, '');
+    const nextDay = date => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + 1); return ymd(d); };
+
+    async function loadFx() {
+        if (!$('meFxDate').value) {
+            const prev = addMonths(thisMonth, -1);
+            $('meFxDate').value = monthEnd(prev);
+        }
+        if (!$('meFxRate').value) {
+            const { data } = await supabaseClient.from('exchange_rates').select('usd_to_zmw, created_at').order('created_at', { ascending: false }).limit(1);
+            if (data && data[0]) $('meFxRate').value = num(data[0].usd_to_zmw);
+        }
+        // history
+        const { data: hist } = await supabaseClient.from('journal_entries').select('reference, entry_date, description, status').like('reference', 'FX-REVAL-AP-%').order('entry_date', { ascending: false });
+        $('meFxHist').innerHTML = (hist || []).map(j => `<tr><td style="padding-left:16px;">${esc(j.entry_date)}</td><td>${esc(j.reference)}</td><td>${esc(j.description)}</td><td>${esc(j.status)}</td></tr>`).join('')
+            || '<tr><td colspan="4" style="text-align:center;padding:16px;color:#94a3b8;">No revaluation posted yet.</td></tr>';
+    }
+
+    window.meFxPreview = async function () {
+        const date = $('meFxDate').value, rate = num($('meFxRate').value);
+        if (!date || rate <= 0) { alert('Enter the month-end date and the USD rate on that day.'); return; }
+        try {
+            const [s, p, a] = await Promise.all([
+                supabaseClient.from('suppliers').select('id, name, opening_balance_usd'),
+                supabaseClient.from('supplier_payables').select('id, supplier_id, invoice_date, total_amount, amount_remaining, currency, exchange_rate'),
+                supabaseClient.from('payment_invoices').select('payable_id, supplier_id, amount_paid, currency, is_opening_balance, payment_date')
+            ]);
+            if (s.error) throw s.error; if (p.error) throw p.error; if (a.error) throw a.error;
+            fxPreview = { date, rate, ...computeReval(s.data || [], p.data || [], a.data || [], date, rate) };
+            const { data: ex } = await supabaseClient.from('journal_entries').select('id').eq('reference', fxRef(date)).neq('status', 'Voided').limit(1);
+            const already = ex && ex.length;
+            $('meFxBody').innerHTML = fxPreview.rows.map(r => `<tr><td style="padding-left:16px;">${esc(r.supplier)}</td><td style="text-align:right;">$${fmt(r.usd)}</td>
+                <td style="text-align:right;">K${fmt(r.carried)}</td><td style="text-align:right;">K${fmt(r.restated)}</td>
+                <td style="text-align:right;color:${r.delta > 0 ? '#b91c1c' : '#15803d'};">${r.delta > 0 ? '+' : ''}${fmt(r.delta)}</td></tr>`).join('')
+                || '<tr><td colspan="5" style="text-align:center;padding:16px;color:#94a3b8;">No open USD payables on that date.</td></tr>';
+            $('meFxTotal').innerHTML = `<strong>Open USD payables $${fmt(fxPreview.usd)}</strong> &middot; ` + (fxPreview.total > 0
+                ? `payables go UP by <strong style="color:#b91c1c;">K${fmt(fxPreview.total)}</strong> = unrealised exchange LOSS`
+                : fxPreview.total < 0 ? `payables go DOWN by <strong style="color:#15803d;">K${fmt(-fxPreview.total)}</strong> = unrealised exchange GAIN` : 'no change');
+            $('meFxPost').disabled = !!already || Math.abs(fxPreview.total) < 0.005;
+            $('meFxNote').textContent = already ? 'A revaluation for this date is already posted.' : '';
+        } catch (e) { dbError(e); }
+    };
+
+    window.meFxPost = async function () {
+        if (!fxPreview || Math.abs(fxPreview.total) < 0.005) return;
+        const { date, rate, total } = fxPreview, amt = Math.abs(total), rev = nextDay(date);
+        const loss = total > 0;
+        if (!confirm(`Post the USD revaluation at ${rate}?\n\n${date}: ${loss ? 'Dr Exchange Loss / Cr Accounts Payable' : 'Dr Accounts Payable / Cr Exchange Gain'}  K${fmt(amt)}\n${rev}: the same entry reversed automatically.`)) return;
+        try {
+            const { data: ex } = await supabaseClient.from('journal_entries').select('id').eq('reference', fxRef(date)).neq('status', 'Voided').limit(1);
+            if (ex && ex.length) { alert('Already posted for this date.'); return; }
+            const mk = async (d, ref, desc, dr, cr) => {
+                const { data: je, error } = await supabaseClient.from('journal_entries').insert([{ entry_date: d, reference: ref, journal_number: ref, description: desc, status: 'Posted', created_at: new Date().toISOString() }]).select();
+                if (error) throw error;
+                const { error: le } = await supabaseClient.from('journal_lines').insert([
+                    { journal_entry_id: je[0].id, account_code: dr, description: desc, debit: amt, credit: 0 },
+                    { journal_entry_id: je[0].id, account_code: cr, description: desc, debit: 0, credit: amt }]);
+                if (le) { await supabaseClient.from('journal_entries').update({ status: 'Voided' }).eq('id', je[0].id); throw le; }
+            };
+            const drAcc = loss ? '6910' : '2001', crAcc = loss ? '2001' : '4910';
+            await mk(date, fxRef(date), `Unrealised exchange ${loss ? 'loss' : 'gain'} - USD payables restated to ${rate} at ${date} (reverses ${rev})`, drAcc, crAcc);
+            await mk(rev, fxRef(date).replace('FX-REVAL-AP-', 'FX-REVAL-AP-REV-'), `Reversal of USD payables revaluation ${date}`, crAcc, drAcc);
+            alert('Revaluation and its reversal are posted.');
+            await loadFx(); window.meFxPreview();
         } catch (e) { dbError(e); }
     };
 

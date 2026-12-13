@@ -209,44 +209,154 @@
                 creditDescription = `USD bank payment (kwacha value): ${paymentNumber}`;
             }
 
-            const journal = {
-                entry_date: paymentDate,
-                reference: paymentNumber,
-                description: `Supplier payment - ${paymentNumber}` + (amountUsd > 0 ? ` (USD ${formatNumber(amountUsd)} @ ${exchangeRate})` : ''),
-                journal_number: `PAY-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`,
-                status: 'Posted',
-                created_at: new Date().toISOString()
-            };
-
-            const { data: journalData, error: jError } = await supabaseClient
+            // Already posted for this payment (e.g. a retry)? Then do nothing.
+            const { data: already } = await supabaseClient
                 .from('journal_entries')
-                .insert([journal])
-                .select();
-            if (jError) throw jError;
-            const jid = journalData[0].id;
+                .select('id')
+                .eq('reference', paymentNumber)
+                .neq('status', 'Voided')
+                .limit(1);
+            if (already && already.length) return true;
 
             const lines = [
-                { journal_entry_id: jid, account_code: accountCodes.accounts_payable, description: `Clearing payable - ${paymentNumber}`, debit: booked, credit: 0 }
+                { account_code: accountCodes.accounts_payable, description: `Clearing payable - ${paymentNumber}`, debit: booked, credit: 0 }
             ];
             if (fx > 0.004) {
-                lines.push({ journal_entry_id: jid, account_code: accountCodes.fx_loss, description: `Exchange loss - ${paymentNumber}`, debit: fx, credit: 0 });
+                lines.push({ account_code: accountCodes.fx_loss, description: `Exchange loss - ${paymentNumber}`, debit: fx, credit: 0 });
             } else if (fx < -0.004) {
-                lines.push({ journal_entry_id: jid, account_code: accountCodes.fx_gain, description: `Exchange gain - ${paymentNumber}`, debit: 0, credit: -fx });
+                lines.push({ account_code: accountCodes.fx_gain, description: `Exchange gain - ${paymentNumber}`, debit: 0, credit: -fx });
             }
-            lines.push({ journal_entry_id: jid, account_code: creditAccount, description: creditDescription, debit: 0, credit: paidZmw });
+            lines.push({ account_code: creditAccount, description: creditDescription, debit: 0, credit: paidZmw });
 
-            const { error: lError } = await supabaseClient.from('journal_lines').insert(lines);
-            if (lError) {
-                // Do not leave a journal with no lines behind.
-                await supabaseClient.from('journal_entries').update({ status: 'Voided' }).eq('id', jid);
-                throw lError;
+            // The journal number is built from the payment number (always unique)
+            // instead of a random 4-digit number that could collide. Up to 3
+            // tries; between tries the login session is refreshed, because a
+            // stale session was the other way this write could be rejected.
+            let lastError = null;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    const journal = {
+                        entry_date: paymentDate,
+                        reference: paymentNumber,
+                        description: `Supplier payment - ${paymentNumber}` + (amountUsd > 0 ? ` (USD ${formatNumber(amountUsd)} @ ${exchangeRate})` : ''),
+                        journal_number: attempt === 1 ? `${paymentNumber}-J` : `${paymentNumber}-J${attempt}`,
+                        status: 'Posted',
+                        created_at: new Date().toISOString()
+                    };
+                    const { data: journalData, error: jError } = await supabaseClient
+                        .from('journal_entries')
+                        .insert([journal])
+                        .select();
+                    if (jError) throw jError;
+                    const jid = journalData[0].id;
+
+                    const { error: lError } = await supabaseClient
+                        .from('journal_lines')
+                        .insert(lines.map(l => ({ ...l, journal_entry_id: jid })));
+                    if (lError) {
+                        // Do not leave a journal with no lines behind.
+                        await supabaseClient.from('journal_entries').update({ status: 'Voided' }).eq('id', jid);
+                        throw lError;
+                    }
+                    lastError = null;
+                    break;
+                } catch (e) {
+                    lastError = e;
+                    console.warn(`Payment GL entry attempt ${attempt} failed:`, e);
+                    if (attempt < 3) {
+                        try { await supabaseClient.auth.refreshSession(); } catch (_) { /* ignore */ }
+                        await new Promise(r => setTimeout(r, 700 * attempt));
+                    }
+                }
             }
+            if (lastError) throw lastError;
 
             console.log(`✅ Payment GL entry created for ${paymentNumber}: ZK${paidZmw.toFixed(2)} (${method}), FX ${fx.toFixed(2)}`);
             return true;
         } catch (error) {
             console.error('Error creating payment GL entry:', error);
             return false;
+        }
+    }
+
+    // ============================================
+    // PAYMENTS WITHOUT AN ACCOUNTING ENTRY -- red warning + repair button
+    // A payment is saved first and its journal second; if the journal ever
+    // fails the payment would otherwise sit in the books half-done.
+    // ============================================
+    async function checkPaymentsWithoutEntries() {
+        const box = document.getElementById('payUnpostedWarning');
+        if (!box) return;
+        try {
+            const since = new Date(Date.now() - 180 * 86400000).toISOString().slice(0, 10);
+            const { data: pays, error } = await supabaseClient
+                .from('payments')
+                .select('id, payment_number, payment_date, currency, amount, amount_usd, supplier_id, status')
+                .gte('payment_date', since);
+            if (error) throw error;
+            const live = (pays || []).filter(p => !/void|cancel/i.test(p.status || ''));
+            if (!live.length) { box.style.display = 'none'; return; }
+            const { data: js, error: jErr } = await supabaseClient
+                .from('journal_entries')
+                .select('reference')
+                .in('reference', live.map(p => p.payment_number))
+                .neq('status', 'Voided');
+            if (jErr) throw jErr;
+            const have = new Set((js || []).map(j => j.reference));
+            const missing = live.filter(p => !have.has(p.payment_number));
+            if (!missing.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+            const supName = id => (state.suppliers.find(s => s.id === id) || {}).name || '';
+            box.innerHTML = `<strong><i class="fa-solid fa-triangle-exclamation"></i> ${missing.length} payment${missing.length > 1 ? 's have' : ' has'} NO accounting entry</strong> - the bank and supplier balances are wrong until each one is posted.` +
+                missing.map(p => {
+                    const amt = Number(p.amount_usd) > 0 ? `USD ${formatNumber(p.amount_usd)}` : `ZK${formatNumber(p.amount)}`;
+                    return `<div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                        <span><b>${p.payment_number}</b> &middot; ${supName(p.supplier_id)} &middot; ${p.payment_date} &middot; ${amt}</span>
+                        <button class="btn btn-primary" style="padding:3px 12px;" onclick="repostPaymentEntry('${p.id}')">Post entry now</button></div>`;
+                }).join('');
+            box.style.display = 'block';
+        } catch (e) {
+            console.warn('Could not check payments without entries:', e);
+        }
+    }
+
+    async function repostPaymentEntry(paymentId) {
+        try {
+            const { data: p, error } = await supabaseClient.from('payments').select('*').eq('id', paymentId).single();
+            if (error) throw error;
+            const { data: allocs } = await supabaseClient.from('payment_invoices')
+                .select('payable_id, amount_paid, is_opening_balance, currency').eq('payment_id', paymentId);
+            const rate = Number(p.exchange_rate) || 1;
+            const amountUsd = p.currency === 'USD' ? (Number(p.amount_usd) || 0) : 0;
+            const amountZmw = p.currency === 'USD' ? 0 : (Number(p.amount_zmw) || Number(p.amount) || 0);
+            let booked;
+            if (p.currency === 'USD' && allocs && allocs.length) {
+                const ids = allocs.map(a => a.payable_id).filter(Boolean);
+                let rateById = {};
+                if (ids.length) {
+                    const { data: pays } = await supabaseClient.from('supplier_payables').select('id, exchange_rate').in('id', ids);
+                    (pays || []).forEach(x => { rateById[x.id] = Number(x.exchange_rate) || 0; });
+                }
+                booked = round2(allocs.reduce((sum, a) => {
+                    const r = a.payable_id && rateById[a.payable_id] > 0 ? rateById[a.payable_id]
+                        : (a.is_opening_balance ? OPENING_BALANCE_RATE : rate);
+                    return sum + (Number(a.amount_paid) || 0) * r;
+                }, 0));
+            }
+            const paid = round2(amountZmw + amountUsd * rate);
+            const fx = booked === undefined ? 0 : round2(paid - booked);
+            const msg = `Post the missing accounting entry for ${p.payment_number}?\n\n` +
+                `Dr Accounts Payable  ZK${formatNumber(booked === undefined ? paid : booked)}\n` +
+                (Math.abs(fx) > 0.004 ? `${fx > 0 ? 'Dr Exchange Loss ' : 'Cr Exchange Gain '} ZK${formatNumber(Math.abs(fx))}\n` : '') +
+                `Cr ${p.payment_method === 'Cash' ? 'Cash in Hand' : (p.payment_method === 'Bank Transfer USD' ? 'Bank (USD)' : 'Bank (ZMW)')}  ZK${formatNumber(paid)}\n` +
+                (booked === undefined ? '\n(No invoice allocations found - no exchange difference is booked.)' : '');
+            if (!confirm(msg)) return;
+            const ok = await createPaymentGLEntry(p.payment_number, p.payment_date, p.payment_method, amountUsd, amountZmw, rate, booked);
+            if (ok) { showToast && showToast('Accounting entry posted for ' + p.payment_number, 'success'); }
+            else { alert('Could not post the entry. Please try again, or tell the accountant.'); }
+            checkPaymentsWithoutEntries();
+        } catch (e) {
+            console.error('repostPaymentEntry failed:', e);
+            alert('Could not post the entry: ' + (e && e.message ? e.message : e));
         }
     }
 
@@ -2117,8 +2227,9 @@
             // paying directly. This module had no GL integration at all
             // before this.
             const glOk = await createPaymentGLEntry(paymentNumber, paymentDate, method, amountUsd, amountZmw, exchangeRate, bookedZmw);
+            checkPaymentsWithoutEntries();   // keeps the red warning up to date
             if (!glOk) {
-                alert('The payment ' + paymentNumber + ' was saved, but the accounting entry FAILED. Tell the accountant now so it is posted by hand - otherwise the books will not match.');
+                alert('The payment ' + paymentNumber + ' was saved, but the accounting entry FAILED after 3 tries.\n\nA red warning with a "Post entry now" button will stay at the top of this page until it is posted. Do not close this without telling the accountant.');
             }
 
             // 🔥 ADDED: explicit partial-vs-full confirmation, in the
@@ -2328,6 +2439,7 @@
     window.exportDueInvoicesExcel = exportDueInvoicesExcel;
     window.closeModal = closeModal;
     window.refreshPaymentList = refreshPaymentList;
+    window.repostPaymentEntry = repostPaymentEntry;
     window.showToast = showToast;
     window.updatePaymentSummary = updatePaymentSummary;
     window.loadInvoicesForSupplier = loadInvoicesForSupplier;
@@ -2355,6 +2467,7 @@
     const supplierData = calculateSupplierBalances();
     renderPaymentList(supplierData);
     setupEventListeners();
+    checkPaymentsWithoutEntries();
 
     console.log("✅ Payment module initialized successfully!");
 })();
