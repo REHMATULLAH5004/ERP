@@ -226,6 +226,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         window.initPrescriptionAlert();
     }
 
+    // Small team-chat bubble (bottom-right corner) on every screen. See assets/js/shared-chat.js.
+    // Does nothing if the chat tables are not installed in the database yet.
+    if (typeof window.initStaffChat === 'function') {
+        window.initStaffChat();
+    }
+
     // ============================================
     // TOP MENU LOGIC
     // ============================================
