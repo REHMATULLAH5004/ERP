@@ -3575,6 +3575,10 @@
                     console.warn('Could not compute pending balance for receipt:', e);
                 }
             }
+            // Retail receipts carry the Griffins Medicals Limited (retail) logo.
+            if (!isWholesale) {
+                logoHtml = `<img src="${window.location.origin}/assets/images/griffins-medicals-retail-logo.png" alt="" style="height:64px;display:block;margin:0 auto 6px;">`;
+            }
             const printWindow = window.open('', '_blank', 'width=420,height=600,scrollbars=yes');
             if (!printWindow) { safeToast('Please allow popups', 'error'); return; }
 

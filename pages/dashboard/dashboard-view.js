@@ -1002,7 +1002,8 @@
                 tax: sale.tax || 0,
                 grand_total: sale.grand_total || 0
             },
-            date: new Date(sale.created_at).toLocaleString()
+            date: new Date(sale.created_at).toLocaleString(),
+            client_sub_type: sale.client_sub_type || ''
         };
     }
 
@@ -1038,8 +1039,20 @@
         }
     }
 
+    // Same logo-per-sale-type rule as retail/index.js (retailInvoiceLogoUrl).
+    function dispatchInvoiceLogoUrl(subType) {
+        const base = window.location.origin + '/assets/images/';
+        switch (String(subType || '').toUpperCase()) {
+            case 'ONLINE': return base + 'griffins-medicals-online-logo.png';
+            case 'NHIMA': return base + 'griffins-medicals-nhima-logo.png';
+            case 'STAFF': return base + 'griffins-medicals-staff-logo.png';
+            default: return base + 'griffins-medicals-retail-logo.png';
+        }
+    }
+
     function buildDispatchInvoiceHTML(saleData) {
         const docLabel = 'Invoice';
+        const invoiceLogoUrl = dispatchInvoiceLogoUrl(saleData.client_sub_type);
 
         return `<!DOCTYPE html>
             <html>
@@ -1078,15 +1091,34 @@
                     .footer-note p { margin: 0 0 6px; line-height: 1.6; }
 
                     @media print { @page { size: A4; margin: 12mm; } body { margin: 0; padding: 0; max-width: none; } }
+
+        /* ===== LOGO INVOICE: black & white, logo header (same as retail invoice) ===== */
+        .logo-invoice, .logo-invoice * { color: #000 !important; background: #fff !important; background-image: none !important; box-shadow: none !important; }
+        .logo-invoice .doc-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
+        .logo-invoice .company-block.with-logo { display: flex; align-items: center; gap: 14px; }
+        .logo-invoice .brand-logo { width: 165px; height: auto; flex: none; display: block; }
+        .logo-invoice .company-text p { margin: 2px 0 0; font-size: 0.8rem; line-height: 1.35; }
+        .logo-invoice .doc-title-row { display: none; }
+        .logo-invoice .header-title { font-size: 1.9rem; font-weight: 800; letter-spacing: 0.05em; text-align: right; }
+        .logo-invoice .info-box { border: 1.5px solid #000; border-radius: 0; }
+        .logo-invoice th { border-top: 2px solid #000; border-bottom: 2px solid #000; }
+        .logo-invoice td { border-bottom: 1px solid #000; }
+        .logo-invoice thead { display: table-header-group; }
+        .logo-invoice tr, .logo-invoice .totals-box, .logo-invoice .footer-note { break-inside: avoid; page-break-inside: avoid; }
+        .logo-invoice .totals-row.grand { border: 2.5px solid #000; border-radius: 0; }
+        .logo-invoice .footer-note { border-top: 1px solid #000; }
                 </style>
             </head>
-            <body>
+            <body class="logo-invoice">
                 <div class="doc-header">
-                    <div class="company-block">
-                        <h1>${companySettings.retail_company_name}</h1>
+                    <div class="company-block with-logo">
+                        <img class="brand-logo" src="${invoiceLogoUrl}" alt="${companySettings.retail_company_name}">
+                        <div class="company-text">
                         <p>${companySettings.address}</p>
                         <p>Phone: ${companySettings.retail_phone} | ZAMRA: ${companySettings.retail_zamra_number}${companySettings.retail_tpin_number ? ` | TPIN: ${companySettings.retail_tpin_number}` : ''}</p>
+                        </div>
                     </div>
+                    <div class="doc-title header-title">${docLabel.toUpperCase()}</div>
                 </div>
 
                 <div class="doc-title-row">
@@ -1134,7 +1166,7 @@
                                 <td class="text-right">K${Number(item.rate || 0).toFixed(2)}</td>
                                 <td class="text-right">K${Number(item.total || 0).toFixed(2)}</td>
                                 <td class="text-center">${item.days_supplied || 0}</td>
-                                <td>${item.how_to_take || 'As directed'}</td>
+                                <td>${String(item.how_to_take || 'As directed').split(' | ').join('<br>')}</td>
                             </tr>
                         `).join('')}
                     </tbody>
@@ -1330,7 +1362,7 @@
                 // buildDispatchInvoiceHTML()'s comment); these weren't
                 // selected before since the queue row itself never showed
                 // them.
-                .select('id, sale_id, customer_data, items, created_at, labels_printed_at, payment, subtotal, tax, grand_total')
+                .select('id, sale_id, customer_data, items, created_at, labels_printed_at, payment, subtotal, tax, grand_total, client_sub_type')
                 .eq('client_type', 'RETAIL')
                 .neq('is_quotation', true)
                 .is('labels_printed_at', null)
@@ -1375,7 +1407,7 @@
             const { data, error } = await supabaseClient
                 .from('sales')
                 // 🔥 ADDED payment, subtotal, tax, grand_total -- same reason as loadDispenseQueue() above.
-                .select('id, sale_id, customer_data, items, created_at, labels_printed_at, payment, subtotal, tax, grand_total')
+                .select('id, sale_id, customer_data, items, created_at, labels_printed_at, payment, subtotal, tax, grand_total, client_sub_type')
                 .eq('client_type', 'RETAIL')
                 .neq('is_quotation', true)
                 .or(`sale_id.ilike.%${query}%,customer_data->>full_name.ilike.%${query}%`)

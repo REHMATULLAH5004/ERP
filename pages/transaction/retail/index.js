@@ -6303,6 +6303,19 @@
     // ONLINE INVOICE v1: logo used on the printed invoice of Online sales
 const ONLINE_INVOICE_LOGO_URL = window.location.origin + '/assets/images/griffins-medicals-online-logo.png';
 
+    // LOGO ON EVERY RETAIL INVOICE / QUOTATION: same crest + name, only the
+    // small line under it changes with the type of sale (Online = delivery,
+    // NHIMA = motto, Staff = staff sales, everything else = retail).
+    function retailInvoiceLogoUrl(subType) {
+        const base = window.location.origin + '/assets/images/';
+        switch (String(subType || '').toUpperCase()) {
+            case 'ONLINE': return ONLINE_INVOICE_LOGO_URL;
+            case 'NHIMA': return base + 'griffins-medicals-nhima-logo.png';
+            case 'STAFF': return base + 'griffins-medicals-staff-logo.png';
+            default: return base + 'griffins-medicals-retail-logo.png';
+        }
+    }
+
 function buildInvoiceHTML(saleData) {
         // 🔥 FIX: this used to always say "Invoice #:" even for a
         // quotation, which made no sense on a document that isn't an
@@ -6310,7 +6323,7 @@ function buildInvoiceHTML(saleData) {
         // different (QGR- prefix vs GRI-), only the label was wrong.
         const isQuotation = saleData.is_quotation;
         const docLabel = isQuotation ? 'Quotation' : 'Invoice';
-    const isOnlineInvoice = String(saleData.client_sub_type || '').toUpperCase() === 'ONLINE';
+    const invoiceLogoUrl = retailInvoiceLogoUrl(saleData.client_sub_type);
 
         return `<!DOCTYPE html>
             <html>
@@ -6364,36 +6377,35 @@ function buildInvoiceHTML(saleData) {
 
                     @media print { @page { size: A4; margin: 12mm; } body { margin: 0; padding: 0; max-width: none; } }
 
-        /* ===== ONLINE INVOICE v1: black & white, logo header (online invoices only) ===== */
-        .online-invoice, .online-invoice * { color: #000 !important; background: #fff !important; background-image: none !important; box-shadow: none !important; }
-        .online-invoice .doc-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
-        .online-invoice .company-block.with-logo { display: flex; align-items: center; gap: 14px; }
-        .online-invoice .brand-logo { width: 165px; height: auto; flex: none; display: block; }
-        .online-invoice .company-text p { margin: 2px 0 0; font-size: 0.8rem; line-height: 1.35; }
-        .online-invoice .doc-title-row { display: none; }
-        .online-invoice .header-title { font-size: 1.9rem; font-weight: 800; letter-spacing: 0.05em; text-align: right; }
-        .online-invoice .quotation-badge { border: 1.5px solid #000; }
-        .online-invoice .info-box { border: 1.5px solid #000; border-radius: 0; }
-        .online-invoice th { border-top: 2px solid #000; border-bottom: 2px solid #000; }
-        .online-invoice td { border-bottom: 1px solid #000; }
-        .online-invoice thead { display: table-header-group; }
-        .online-invoice tr, .online-invoice .totals-box, .online-invoice .footer-note, .online-invoice .collection-note { break-inside: avoid; page-break-inside: avoid; }
-        .online-invoice .totals-row.grand { border: 2.5px solid #000; border-radius: 0; }
-        .online-invoice .footer-note { border-top: 1px solid #000; }
+        /* ===== LOGO INVOICE: black & white, logo header (all retail invoices and quotations) ===== */
+        .logo-invoice, .logo-invoice * { color: #000 !important; background: #fff !important; background-image: none !important; box-shadow: none !important; }
+        .logo-invoice .doc-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
+        .logo-invoice .company-block.with-logo { display: flex; align-items: center; gap: 14px; }
+        .logo-invoice .brand-logo { width: 165px; height: auto; flex: none; display: block; }
+        .logo-invoice .company-text p { margin: 2px 0 0; font-size: 0.8rem; line-height: 1.35; }
+        .logo-invoice .doc-title-row { display: none; }
+        .logo-invoice .header-title { font-size: 1.9rem; font-weight: 800; letter-spacing: 0.05em; text-align: right; }
+        .logo-invoice .quotation-badge { border: 1.5px solid #000; }
+        .logo-invoice .info-box { border: 1.5px solid #000; border-radius: 0; }
+        .logo-invoice th { border-top: 2px solid #000; border-bottom: 2px solid #000; }
+        .logo-invoice td { border-bottom: 1px solid #000; }
+        .logo-invoice thead { display: table-header-group; }
+        .logo-invoice tr, .logo-invoice .totals-box, .logo-invoice .footer-note, .logo-invoice .collection-note { break-inside: avoid; page-break-inside: avoid; }
+        .logo-invoice .totals-row.grand { border: 2.5px solid #000; border-radius: 0; }
+        .logo-invoice .footer-note { border-top: 1px solid #000; }
 
                 </style>
             </head>
-            <body class="${isOnlineInvoice ? 'online-invoice' : ''}">
+            <body class="logo-invoice">
                 <div class="doc-header">
-                    <div class="company-block${isOnlineInvoice ? ' with-logo' : ''}">
-                    ${isOnlineInvoice ? `<img class="brand-logo" src="${ONLINE_INVOICE_LOGO_URL}" alt="${companySettings.retail_company_name}">` : ''}
+                    <div class="company-block with-logo">
+                    <img class="brand-logo" src="${invoiceLogoUrl}" alt="${companySettings.retail_company_name}">
                     <div class="company-text">
-                        ${isOnlineInvoice ? '' : `<h1>${companySettings.retail_company_name}</h1>`}
                         <p>${companySettings.address}</p>
                         <p>Phone: ${companySettings.retail_phone} | ZAMRA: ${companySettings.retail_zamra_number}${companySettings.retail_tpin_number ? ` | TPIN: ${companySettings.retail_tpin_number}` : ''}</p>
                     </div>
                 </div>
-                ${isOnlineInvoice ? `<div class="doc-title header-title">${docLabel.toUpperCase()}${isQuotation ? ' <span class="quotation-badge">QUOTATION</span>' : ''}</div>` : ''}
+                <div class="doc-title header-title">${docLabel.toUpperCase()}${isQuotation ? ' <span class="quotation-badge">QUOTATION</span>' : ''}</div>
             </div>
 
                 <div class="doc-title-row">
@@ -6446,7 +6458,7 @@ function buildInvoiceHTML(saleData) {
                                 <td class="text-right">K${item.total.toFixed(2)}</td>
                                 <td class="text-center">${item.days_supplied || 0}</td>
                                 ${(saleData.client_sub_type === 'NHIMA' && !isQuotation) ? `<td class="text-center"><strong>${(() => { const d = nextCollectionForPrint(item, saleData); return d ? formatCollectionDate(d) : '-'; })()}</strong></td>` : ''}
-                                <td>${item.how_to_take || 'As directed'}</td>
+                                <td>${String(item.how_to_take || 'As directed').split(' | ').join('<br>')}</td>
                             </tr>
                         `).join('')}
                     </tbody>
