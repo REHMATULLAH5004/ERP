@@ -788,53 +788,176 @@
     // days_supplied per line) rather than joining sale_items, since that
     // snapshot already has everything a sticker needs.
     //
-    // buildStickerHTML() below is copied unchanged from the version that
-    // used to live in retail/index.js -- same label size (45mm x 40mm for
-    // the TSC TTP-244 Pro), same bold pharmacy name / bold Qty line, same
-    // "(Supplied for N Days)" bracket, same multi-line dosage rendering.
+    // buildStickerHTML() below was redesigned (STICKER v2): same label size
+    // (45mm x 40mm for the TSC TTP-244 Pro) and print settings, new layout.
+    // ===== STICKER v2 (45mm x 40mm thermal, black & white only) =====
+    // Redesigned layout: small solid crest beside the company name, big bold
+    // centred medicine name, centred instruction, bottom row with Qty on the
+    // left and "N DAYS SUPPLY" on the right. Same page size / margins as
+    // before (45mm x 40mm, margin 0, one sticker per page). Everything is
+    // pure black -- a thermal head only prints 1-bit, so no greys.
+    //
+    // The dosage form (retail/index.js) writes plain-text sentences into
+    // sale items' how_to_take. The sticker recognises three special shapes
+    // and draws them nicely, everything else prints as normal text:
+    //   "Take this medicine to hospital."          -> cross symbol + text
+    //   "Morning: 10 IU" / "Evening: 15 IU" ...    -> one box per dose
+    //   "2 drops in both eyes, morning and evening." -> eye + drop symbols
+    const STICKER_CREST_SRC = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFYAAAA8CAAAAADZUhIXAAADb0lEQVR4XrVY7ZLkIAgMU/f+r+wVTYOAmnXqbvmxNTEGoWk+XBnPb8jnN5Q+36iVLyy4t1a+0XurVkSDILcWX6qVh7Ze6r1Ua3Kp84uQkYfjko+X1g4aemvvpdpvBQH+//LnZ5XyPOMRoCv649HnH6SAUJEjSXVRRNEVGZm4292Uim3ZaZZJRD+9VBo3rdWDhu3cC5/prq4CB/zQT/IbXeqwKFq6LdDK5whUtDzACo6YCBfj9GENmRs8YCrts0Dhr5DDdAfiB4R6bPJAh4SRcKTnAGFwsxMpDB9Yu3wVdmmmyhi0ZTILwNGTA9cAQoKGcNIEUoFBIgSIhkWRFSiDbK59/K17qvT07TJgq31mPg+FYDz6IjtP/djEvHGNxCqC4CRy6SzicwJnxi8xAUYVpC2cJFhEvsQo25wkZ1naYwFx33pCZaQmwfIua1F+Tq0kdM+9hNOJwJm5/sZj4NYym1pR8HjOANmv9Mc5MyEmE0icBJlrt6VkSfVsocIMDEKmjywkzq3podXElBNuX2GOq/Hvl5chcTYRp8xStm3FRHMtUUlmVUkFqDlWha4wZCVnpiD1G1EV+KW+dnnvvHCfFLRCyaQ5mBHyeUT0/P0+p4RvcONPyQXWoD5ZIzlOQmwCSzPai9d9rbfbgEbYTYIMTuWtvdPlie0OL+KZ+qxV4LdJATVT1R4mG9ZUN0GPoK2dHsU1NrxUNzvvM9UaKipLj+MqrbVEG+Nt2N4xpa4NjjxYJbZtDlq1IAG67vJsAxUrjJYaQyMh1L3D3lnWs5RuYiVJv44WWfZuzI0iuUhtl2q0TTUlGXw+6rLxwCndLErYJjmmO3p70RHoLd/0UpN7RDN4FvNm38aRpta1pp38eXQCIPa3prY2L5QApTHenfXpRN3ThM/Z2qgKuXO52P7sbz01WnALWSo1cUVIWhaCsejMGSDXKli7lKRoA01vCyhKTqKHVQEn2Bpy3YzJcMcoRwPAtrrgkO16GcYGPyvOLIc7PZDSLahM3jg+xBij/cZ7ExlBBWh+NvfWS04cHTPYwiP9x0QabpK/Fgq89xsAJZQcOoNh73U56oZXDwvpdlqwxR22hau8RUZrp6lzwG4BN7cPavGxDR8pdryJxK0VPi3onVedWESh3rHspmNXzxOGL9j2K6ux9PWDCd/Wh3+Wv1rTbnm50g2mAAAAAElFTkSuQmCC';
+
+    function stickerEsc(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function parseStickerDose(howToTake) {
+        // Lines are separated by " | " (or a real line break). Older sales saved the
+        // sentences run together ("...morning.1 tablet in the evening."), so those
+        // are split again wherever a full stop is followed directly by a new sentence.
+        const lines = String(howToTake || '')
+            .split(/\n|\s*\|\s*/)
+            .flatMap(l => l.split(/(?<=[a-z)]\.)(?=[A-Z0-9])/))
+            .map(l => l.trim()).filter(Boolean);
+        if (!lines.length) return { type: 'none' };
+
+        if (/^take this medicine to hospital\.?$/i.test(lines[0])) {
+            return { type: 'hospital' };
+        }
+
+        const insulinRe = /^(Morning|Noon|Evening|Night):\s*([\d.]+)\s*IU\.?$/i;
+        const boxes = [];
+        const restIns = [];
+        lines.forEach(l => {
+            const m = l.match(insulinRe);
+            if (m) boxes.push({ label: m[1].toUpperCase(), iu: String(parseFloat(m[2])) });
+            else restIns.push(l);
+        });
+        if (boxes.length) return { type: 'insulin', boxes, rest: restIns };
+
+        const eyeRe = /^([\d.]+)\s+drops?\s+in\s+(both eyes|the right eye|the left eye)(?:,\s*(.*?))?\.?$/i;
+        const em = lines[0].match(eyeRe);
+        if (em) {
+            const eyeMap = { 'both eyes': 'BOTH eyes', 'the right eye': 'RIGHT eye', 'the left eye': 'LEFT eye' };
+            return {
+                type: 'eye',
+                drops: parseFloat(em[1]),
+                eye: eyeMap[em[2].toLowerCase()],
+                when: em[3] || '',
+                rest: lines.slice(1)
+            };
+        }
+
+        return { type: 'text', lines };
+    }
+
     function buildStickerHTML(saleData) {
+        const eyeSvg = '<svg viewBox="0 0 24 14" xmlns="http://www.w3.org/2000/svg"><path d="M1 7C4 2.5 8 1 12 1s8 1.5 11 6c-3 4.5-7 6-11 6S4 11.5 1 7z" fill="none" stroke="#000" stroke-width="1.7"/><circle cx="12" cy="7" r="3.7" fill="#000"/></svg>';
+        const dropSvg = '<svg viewBox="0 0 12 16" xmlns="http://www.w3.org/2000/svg"><path d="M6 0C6 0 0 7 0 10.5a6 6 0 0 0 12 0C12 7 6 0 6 0z" fill="#000"/></svg>';
+        const crossSvg = '<svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg"><path d="M7 0h6v7h7v6h-7v7H7v-7H0V7h7z" fill="#000"/></svg>';
+
+        const stickers = (saleData.items || []).map(item => {
+            const name = String(item.product_name || '');
+            const dose = parseStickerDose(item.how_to_take);
+
+            // Medicine name: as big as it can be while still fitting.
+            const n = name.length;
+            const nameMm = n <= 14 ? 4.9 : n <= 22 ? 4.3 : n <= 32 ? 3.7 : n <= 44 ? 3.2 : 2.8;
+
+            // Instruction text: smaller when there is a lot of it.
+            const insText = (dose.lines || []).join(' ');
+            const insMm = (dose.lines || []).length >= 4 || insText.length > 150 ? 2.2
+                : (dose.lines || []).length >= 3 || insText.length > 90 ? 2.5 : 2.9;
+
+            let body = '';
+            if (dose.type === 'hospital') {
+                body = `<div class="hosp"><span class="ico cross">${crossSvg}</span><span class="t">Take this medicine to hospital</span></div>`;
+            } else if (dose.type === 'insulin') {
+                const c = dose.boxes.length;
+                const cls = c <= 2 ? 'b1' : c === 3 ? 'b3' : 'b4';
+                body = `<div class="boxes ${cls}">${dose.boxes.map(b =>
+                    `<div class="box"><small>${stickerEsc(b.label)}</small><b>${stickerEsc(b.iu)} IU</b></div>`).join('')}</div>`
+                    + (dose.rest.length ? `<div class="ins" style="font-size:2.3mm">${dose.rest.map(stickerEsc).join('<br>')}</div>` : '');
+            } else if (dose.type === 'eye') {
+                body = `<div class="eye"><div class="icons"><span class="e">${eyeSvg}</span><span class="d">${dropSvg}</span></div>`
+                    + `<div class="et"><div class="big">${dose.drops} ${dose.drops === 1 ? 'DROP' : 'DROPS'}</div>`
+                    + `<div class="sm">in ${stickerEsc(dose.eye)}</div>`
+                    + (dose.when ? `<div class="sm">${stickerEsc(dose.when)}</div>` : '')
+                    + `</div></div>`
+                    + (dose.rest.length ? `<div class="ins" style="font-size:2.3mm">${dose.rest.map(stickerEsc).join('<br>')}</div>` : '');
+            } else if (dose.type === 'text') {
+                body = `<div class="ins" style="font-size:${insMm}mm">${dose.lines.map(stickerEsc).join('<br>')}</div>`;
+            }
+
+            const qtyPlain = `Qty: ${item.qty} ${item.pack_size || ''}`.trim();
+            const daysPlain = item.days_supplied ? `${item.days_supplied} DAYS SUPPLY` : '';
+            const qtyText = `Qty: <span class="u">${stickerEsc(String(item.qty) + ' ' + (item.pack_size || '')).trim()}</span>`;
+            const daysText = stickerEsc(daysPlain);
+            // Bottom row shrinks a little when Qty + Days Supply are long, so both always fit.
+            const botLen = qtyPlain.length + daysPlain.length;
+            const botMm = botLen <= 24 ? 2.55 : botLen <= 27 ? 2.3 : botLen <= 33 ? 2.0 : 1.8;
+
+            return `<div class="sticker">
+                <div class="co"><img src="${STICKER_CREST_SRC}" alt=""><span>GRIFFINS MEDICALS LIMITED</span></div>
+                <div class="mid">
+                    <div class="med" style="font-size:${nameMm}mm">${stickerEsc(name)}</div>
+                    ${body}
+                </div>
+                <div class="bot" style="font-size:${botMm}mm"><span class="q">${qtyText}</span><span class="d">${daysText}</span></div>
+            </div>`;
+        }).join('');
+
         return `<!DOCTYPE html>
             <html>
             <head>
-                <title>Labels - ${saleData.sale_id}</title>
+                <meta charset="utf-8">
+                <title>Labels - ${stickerEsc(saleData.sale_id)}</title>
                 <style>
                     @page { size: 45mm 40mm; margin: 0; }
-                    /* 🔥 FIX: same issue as the invoice (see buildInvoiceHTML in
-                       retail/index.js) -- on the real thermal printer, anything
-                       left at the default normal weight (400) came out faint no
-                       matter the font size, because thin strokes don't lay down
-                       enough toner/heat on a thermal head. Fix: raise the
-                       baseline weight for the whole label to 600 (semibold) here
-                       on <body>, so every line inherits it unless overridden --
-                       pharmacy name / item name / qty line stay bold (700) so
-                       they're still clearly heavier than the dosage line, but
-                       nothing on the sticker is left at the too-thin default
-                       anymore. */
-                    body { font-family: Arial, sans-serif; margin: 0; font-weight: 600; color: #000; }
+                    * { box-sizing: border-box; margin: 0; padding: 0; }
+                    body { font-family: Arial, Helvetica, sans-serif; font-weight: 700; color: #000; background: #fff;
+                           -webkit-print-color-adjust: exact; print-color-adjust: exact; }
                     .sticker {
-                        width: 45mm; height: 40mm; padding: 2mm; box-sizing: border-box;
-                        border: 1px dashed #94a3b8; page-break-after: always;
-                        display: flex; flex-direction: column; justify-content: center;
-                        overflow: hidden;
+                        width: 45mm; height: 40mm; padding: 2mm 2mm 1.5mm; border: 1px dashed #000;
+                        page-break-after: always; display: flex; flex-direction: column;
+                        align-items: center; text-align: center; overflow: hidden;
                     }
                     .sticker:last-child { page-break-after: auto; }
-                    .sticker .pharmacy { font-size: 6.5pt; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; font-weight: bold; }
-                    .sticker .item-name { font-size: 10pt; font-weight: bold; margin: 1.5mm 0 1mm 0; }
-                    .sticker .how-to-take { font-size: 8pt; white-space: pre-line; line-height: 1.3; font-weight: 600; }
-                    .sticker .qty { font-size: 7.5pt; color: #475569; margin-top: 1mm; font-weight: bold; }
                     @media print { .sticker { border: none; } }
+                    .co { width: 100%; display: flex; align-items: center; justify-content: center; gap: 1.1mm;
+                          border-bottom: .3mm solid #000; padding-bottom: .9mm; white-space: nowrap;
+                          font-size: 1.7mm; letter-spacing: .05mm; font-weight: 800; }
+                    .co img { height: 4.4mm; width: auto; image-rendering: pixelated; }
+                    .mid { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column;
+                           justify-content: center; align-items: center; gap: 1.2mm; overflow: hidden; }
+                    .med { font-weight: 800; line-height: 1.08; word-break: break-word; max-height: 16mm; overflow: hidden; }
+                    .ins { line-height: 1.2; font-weight: 700; text-wrap: balance; }
+                    .hosp { display: flex; align-items: center; gap: 1.6mm; text-align: left; }
+                    .hosp .ico { width: 5.2mm; height: 5.2mm; flex: none; display: block; }
+                    .hosp .ico svg, .eye svg { width: 100%; height: 100%; display: block; }
+                    .hosp .t { font-size: 3.1mm; line-height: 1.15; font-weight: 800; }
+                    .boxes { width: 100%; display: flex; flex-wrap: wrap; gap: 1mm; justify-content: center; }
+                    .box { border: .35mm solid #000; border-radius: .9mm; padding: .3mm 0 .4mm; text-align: center; }
+                    .box small { display: block; font-size: 1.6mm; letter-spacing: .1mm; font-weight: 800; line-height: 1.2; }
+                    .box b { font-size: 4.3mm; line-height: 1.05; font-weight: 800; white-space: nowrap; }
+                    .boxes.b1 .box { flex: 1 1 0; }
+                    .boxes.b3 .box { flex: 1 1 0; }
+                    .boxes.b3 .box b { font-size: 3.2mm; }
+                    .boxes.b4 .box { flex: 0 0 calc(50% - .5mm); display: flex; justify-content: center; align-items: baseline; gap: .8mm; padding: .2mm 0; }
+                    .boxes.b4 .box small { display: inline; }
+                    .boxes.b4 .box b { font-size: 2.9mm; }
+                    .eye { display: flex; align-items: center; gap: 1.6mm; text-align: left; }
+                    .eye .icons { width: 8mm; flex: none; display: flex; flex-direction: column; align-items: center; gap: .6mm; }
+                    .eye .icons .e { display: block; width: 8mm; height: 4.6mm; }
+                    .eye .icons .d { display: block; width: 2.6mm; height: 3.4mm; }
+                    .eye .et .big { font-size: 3.7mm; font-weight: 800; line-height: 1.1; }
+                    .eye .et .sm { font-size: 2.3mm; line-height: 1.2; font-weight: 700; text-wrap: balance; }
+                    .bot { width: 100%; border-top: .3mm solid #000; padding-top: .9mm; display: flex;
+                           justify-content: space-between; gap: 1mm; font-size: 2.55mm; font-weight: 800;
+                           white-space: nowrap; }
+                    .bot .u { text-transform: uppercase; }
                 </style>
             </head>
-            <body>
-                ${(saleData.items || []).map(item => `
-                    <div class="sticker">
-                        <div class="pharmacy">Griffins Medicals Limited</div>
-                        <div class="item-name">${item.product_name}</div>
-                        ${item.how_to_take ? `<div class="how-to-take">${item.how_to_take}</div>` : ''}
-                        <div class="qty">Qty: ${item.qty} ${item.pack_size}${item.days_supplied ? ` (Supplied for ${item.days_supplied} Days)` : ''}</div>
-                    </div>
-                `).join('')}
-            </body>
+            <body>${stickers}</body>
             </html>
         `;
     }

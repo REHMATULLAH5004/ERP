@@ -587,16 +587,25 @@
                     <button id="retailDoseCloseBtn" type="button" style="background: none; border: none; font-size: 1.4rem; cursor: pointer; color: #64748b;">&times;</button>
                 </div>
 
+                <div id="retailDoseHospitalRow" style="margin-bottom: 12px; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc;">
+                    <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; cursor:pointer; color:#0f172a;">
+                        <input type="checkbox" id="retailDoseHospital"> Take this medicine to hospital (no instruction)
+                    </label>
+                </div>
+
+                <div id="retailDoseMainFields">
                 <div style="margin-bottom: 12px;">
                     <label style="display: block; font-weight: 500; color: #475569; margin-bottom: 6px; font-size: 0.8rem;">Form</label>
-                    <div style="display: flex; gap: 4px; background: #f1f5f9; padding: 3px; border-radius: 6px; width: fit-content;">
-                        <button type="button" class="retail-dose-form-btn active" data-form="tablet" style="padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; background: #2563eb; color: white; font-weight: 500; font-size: 0.76rem;">Tablet/Capsule</button>
-                        <button type="button" class="retail-dose-form-btn" data-form="liquid" style="padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: #475569; font-size: 0.76rem;">Liquid</button>
-                        <button type="button" class="retail-dose-form-btn" data-form="injectable" style="padding: 6px 14px; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: #475569; font-size: 0.76rem;">Injectable</button>
+                    <div style="display: flex; flex-wrap: wrap; gap: 4px; background: #f1f5f9; padding: 3px; border-radius: 6px; width: fit-content; max-width: 100%;">
+                        <button type="button" class="retail-dose-form-btn active" data-form="tablet" style="padding: 6px 10px; border: none; border-radius: 4px; cursor: pointer; background: #2563eb; color: white; font-weight: 500; font-size: 0.74rem;">Tablet/Capsule</button>
+                        <button type="button" class="retail-dose-form-btn" data-form="liquid" style="padding: 6px 10px; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: #475569; font-size: 0.74rem;">Liquid</button>
+                        <button type="button" class="retail-dose-form-btn" data-form="injectable" style="padding: 6px 10px; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: #475569; font-size: 0.74rem;">Injectable</button>
+                        <button type="button" class="retail-dose-form-btn" data-form="insulin" style="padding: 6px 10px; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: #475569; font-size: 0.74rem;">Insulin</button>
+                        <button type="button" class="retail-dose-form-btn" data-form="eyedrops" style="padding: 6px 10px; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: #475569; font-size: 0.74rem;">Eye Drops</button>
                     </div>
                 </div>
 
-                <div style="margin-bottom: 12px; display: flex; gap: 10px; align-items: flex-end;">
+                <div id="retailDoseQtyRow" style="margin-bottom: 12px; display: flex; gap: 10px; align-items: flex-end;">
                     <div>
                         <label id="retailDoseQtyLabel" style="display: block; font-weight: 500; color: #475569; margin-bottom: 4px; font-size: 0.8rem;">Tablets per dose</label>
                         <input type="number" id="retailDoseQty" min="0.25" step="0.25" value="1" style="width: 90px; padding: 6px 10px; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 0.85rem;">
@@ -609,6 +618,25 @@
                             <option value="ampoule">ampoule(s)</option>
                             <option value="units">units</option>
                         </select>
+                    </div>
+                </div>
+
+                <div id="retailDoseInsulinSection" style="display: none; margin-bottom: 12px;">
+                    <label style="display: block; font-weight: 500; color: #475569; margin-bottom: 6px; font-size: 0.8rem;">Tick each time of day and type the dose in IU</label>
+                    ${[['morning', 'Morning'], ['noon', 'Noon'], ['evening', 'Evening'], ['night', 'Night']].map(([k, l]) => `
+                    <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+                        <label style="width: 92px; display:flex; align-items:center; gap:5px; font-size:0.82rem; cursor:pointer;"><input type="checkbox" class="retail-insulin-time" value="${k}"> ${l}</label>
+                        <input type="number" class="retail-insulin-iu" data-time="${k}" min="0" step="0.5" disabled style="width: 80px; padding: 5px 8px; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 0.85rem;">
+                        <span style="font-size:0.8rem; color:#475569;">IU</span>
+                    </div>`).join('')}
+                </div>
+
+                <div id="retailDoseEyeSection" style="display: none; margin-bottom: 12px;">
+                    <label style="display: block; font-weight: 500; color: #475569; margin-bottom: 6px; font-size: 0.8rem;">Which eye</label>
+                    <div style="display: flex; gap: 12px;">
+                        <label style="display:flex; align-items:center; gap:5px; font-size:0.82rem; cursor:pointer;"><input type="radio" name="retailDoseEye" class="retail-dose-eye" value="both" checked> Both eyes</label>
+                        <label style="display:flex; align-items:center; gap:5px; font-size:0.82rem; cursor:pointer;"><input type="radio" name="retailDoseEye" class="retail-dose-eye" value="right"> Right eye</label>
+                        <label style="display:flex; align-items:center; gap:5px; font-size:0.82rem; cursor:pointer;"><input type="radio" name="retailDoseEye" class="retail-dose-eye" value="left"> Left eye</label>
                     </div>
                 </div>
 
@@ -649,6 +677,7 @@
                     <label style="display: block; font-weight: 500; color: #475569; margin-bottom: 4px; font-size: 0.8rem;">Note (optional -- for rare/special cases)</label>
                     <textarea id="retailDoseNote" rows="2" placeholder="e.g. Take with plenty of water" style="width: 100%; padding: 6px 10px; border: 1px solid #e2e8f0; border-radius: 4px; font-size: 0.8rem; resize: vertical; box-sizing: border-box;"></textarea>
                 </div>
+                </div><!-- /retailDoseMainFields -->
 
                 <div id="retailDosePreview" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px; margin-bottom: 15px; font-size: 0.78rem; color: #475569; min-height: 20px; white-space: pre-line;">
                     Tick a time above to see the generated instructions.
@@ -767,6 +796,8 @@
     // buttons, and whatever they pick is what gets saved on the row.
     function classifyDosageForm(dosageFormName) {
         const n = (dosageFormName || '').toLowerCase();
+        if (/insulin/.test(n)) return 'insulin';
+        if (/\beye\b|ophthalm/.test(n)) return 'eyedrops';
         if (/inject|syringe|\bvial\b|ampoule|\biv\b|\bim\b|\bsc\b/.test(n)) return 'injectable';
         if (/syrup|suspension|solution|liquid|drops|elixir|linctus/.test(n)) return 'liquid';
         return 'tablet';
@@ -786,13 +817,53 @@
                 .select('dosage_forms(name)')
                 .eq('id', productId)
                 .maybeSingle();
-            row.dataset.doseFormGuess = classifyDosageForm(data?.dosage_forms?.name);
+            // Product name is also checked (e.g. "Mixtard Insulin", "Timolol Eye
+            // Drops") because the dosage-form field often just says "Injection".
+            const rowName = row.querySelector('.retail-pos-item option:checked')?.textContent || '';
+            let guess = classifyDosageForm(data?.dosage_forms?.name);
+            const byName = classifyDosageForm(rowName);
+            if (byName === 'insulin' || byName === 'eyedrops') guess = byName;
+            row.dataset.doseFormGuess = guess;
         } catch (e) {
             console.warn('Could not determine dosage form for product', productId, e);
         }
     }
 
+    // Words used for the new Insulin / Eye Drops forms and the Hospital tick.
+    // The sticker (dashboard-view.js, parseStickerDose) recognises exactly
+    // these sentence shapes to draw boxes / eye + drop symbols / a cross --
+    // so if you change the wording here, change it there too.
+    const INSULIN_TIMES = [['morning', 'Morning'], ['noon', 'Noon'], ['evening', 'Evening'], ['night', 'Night']];
+    const EYE_TEXT = { both: 'both eyes', right: 'the right eye', left: 'the left eye' };
+    const EYE_WHEN_PHRASE = { morning: 'morning', noon: 'noon', evening: 'evening', bedtime: 'before bed' };
+
     function buildDoseSentence(state) {
+        if (state.hospital) return 'Take this medicine to hospital.';
+
+        if (state.form === 'insulin') {
+            const lines = [];
+            INSULIN_TIMES.forEach(([key, label]) => {
+                const hit = (state.insulin || []).find(x => x.time === key);
+                const iu = hit ? parseFloat(hit.iu) : NaN;
+                if (hit && iu > 0) lines.push(`${label}: ${iu} IU`);
+            });
+            if (state.note && state.note.trim()) lines.push(state.note.trim());
+            return lines.join('\n');
+        }
+
+        if (state.form === 'eyedrops') {
+            const dn = parseFloat(state.qty);
+            const drops = (dn && dn > 0) ? dn : 1;
+            const whenKeys = DOSE_TIME_ORDER.filter(k => (state.times || []).includes(k)).map(k => EYE_WHEN_PHRASE[k]);
+            const whenText = whenKeys.length <= 1 ? whenKeys.join('')
+                : whenKeys.slice(0, -1).join(', ') + ' and ' + whenKeys[whenKeys.length - 1];
+            let line = `${drops} ${drops === 1 ? 'drop' : 'drops'} in ${EYE_TEXT[state.eye] || EYE_TEXT.both}`;
+            if (whenText) line += `, ${whenText}`;
+            const lines = [line + '.'];
+            if (state.note && state.note.trim()) lines.push(state.note.trim());
+            return lines.join('\n');
+        }
+
         const qtyNum = parseFloat(state.qty);
         const qty = (qtyNum && qtyNum > 0) ? qtyNum : 1;
         const form = state.form || 'tablet';
@@ -873,6 +944,14 @@
     const doseCloseBtn = document.getElementById('retailDoseCloseBtn');
     const doseCancelBtn = document.getElementById('retailDoseCancelBtn');
     const doseApplyBtn = document.getElementById('retailDoseApplyBtn');
+    const doseHospitalCheck = document.getElementById('retailDoseHospital');
+    const doseMainFields = document.getElementById('retailDoseMainFields');
+    const doseQtyRow = document.getElementById('retailDoseQtyRow');
+    const doseInsulinSection = document.getElementById('retailDoseInsulinSection');
+    const doseEyeSection = document.getElementById('retailDoseEyeSection');
+    const doseInsulinChecks = document.querySelectorAll('.retail-insulin-time');
+    const doseInsulinInputs = document.querySelectorAll('.retail-insulin-iu');
+    const doseEyeRadios = document.querySelectorAll('.retail-dose-eye');
 
     // Shows/hides the fields that only make sense for a given Form, and
     // keeps the Form buttons' active styling in sync. Called on open, on
@@ -882,16 +961,23 @@
         if (doseQtyLabel) {
             doseQtyLabel.textContent = form === 'liquid' ? 'Amount per dose (ml)'
                 : form === 'injectable' ? 'Amount per dose'
+                : form === 'eyedrops' ? 'Drops per dose'
                 : 'Tablets per dose';
         }
+
+        const isInsulin = form === 'insulin';
+        const isEye = form === 'eyedrops';
+        if (doseQtyRow) doseQtyRow.style.display = isInsulin ? 'none' : 'flex';
+        if (doseInsulinSection) doseInsulinSection.style.display = isInsulin ? 'block' : 'none';
+        if (doseEyeSection) doseEyeSection.style.display = isEye ? 'block' : 'none';
 
         const isInjectable = form === 'injectable';
         if (doseUnitRow) doseUnitRow.style.display = isInjectable ? 'block' : 'none';
         if (doseRouteSection) doseRouteSection.style.display = isInjectable ? 'block' : 'none';
         if (doseOneTimeRow) doseOneTimeRow.style.display = isInjectable ? 'block' : 'none';
-        if (doseFoodSection) doseFoodSection.style.display = isInjectable ? 'none' : 'block';
+        if (doseFoodSection) doseFoodSection.style.display = (isInjectable || isInsulin || isEye) ? 'none' : 'block';
 
-        const hideWhen = isInjectable && !!doseOneTimeCheck?.checked;
+        const hideWhen = isInsulin || (isInjectable && !!doseOneTimeCheck?.checked);
         if (doseWhenSection) doseWhenSection.style.display = hideWhen ? 'none' : 'block';
 
         doseFormBtns.forEach(btn => {
@@ -928,9 +1014,38 @@
             oneTime: !!doseOneTimeCheck?.checked,
             times: Array.from(doseTimeChecks).filter(cb => cb.checked).map(cb => cb.value),
             foodRelation: doseAfterFoodCheck?.checked ? 'after' : (doseBeforeFoodCheck?.checked ? 'before' : ''),
-            note: doseNoteInput ? doseNoteInput.value : ''
+            note: doseNoteInput ? doseNoteInput.value : '',
+            hospital: !!doseHospitalCheck?.checked,
+            eye: (Array.from(doseEyeRadios).find(r => r.checked) || {}).value || 'both',
+            insulin: Array.from(doseInsulinChecks).filter(cb => cb.checked).map(cb => {
+                const inp = Array.from(doseInsulinInputs).find(i => i.dataset.time === cb.value);
+                return { time: cb.value, iu: inp ? inp.value : '' };
+            })
         };
     }
+
+    // Hospital tick greys out everything else (no instruction is printed).
+    function applyHospitalState() {
+        const on = !!doseHospitalCheck?.checked;
+        if (doseMainFields) {
+            doseMainFields.style.opacity = on ? '0.4' : '1';
+            doseMainFields.style.pointerEvents = on ? 'none' : 'auto';
+        }
+    }
+    if (doseHospitalCheck) {
+        doseHospitalCheck.addEventListener('change', () => { applyHospitalState(); updateDosePreview(); });
+    }
+    doseEyeRadios.forEach(r => r.addEventListener('change', () => updateDosePreview()));
+    doseInsulinChecks.forEach(cb => cb.addEventListener('change', () => {
+        const inp = Array.from(doseInsulinInputs).find(i => i.dataset.time === cb.value);
+        if (inp) {
+            inp.disabled = !cb.checked;
+            if (!cb.checked) inp.value = '';
+            else inp.focus();
+        }
+        updateDosePreview();
+    }));
+    doseInsulinInputs.forEach(inp => inp.addEventListener('input', () => updateDosePreview()));
 
     function updateDosePreview() {
         if (!dosePreviewEl) return;
@@ -984,6 +1099,15 @@
         if (doseAfterFoodCheck) doseAfterFoodCheck.checked = saved?.foodRelation === 'after';
         if (doseBeforeFoodCheck) doseBeforeFoodCheck.checked = saved?.foodRelation === 'before';
         if (doseNoteInput) doseNoteInput.value = saved?.note || '';
+        if (doseHospitalCheck) doseHospitalCheck.checked = !!saved?.hospital;
+        doseEyeRadios.forEach(r => { r.checked = (saved?.eye || 'both') === r.value; });
+        doseInsulinChecks.forEach(cb => {
+            const hit = (saved?.insulin || []).find(x => x.time === cb.value);
+            cb.checked = !!hit;
+            const inp = Array.from(doseInsulinInputs).find(i => i.dataset.time === cb.value);
+            if (inp) { inp.disabled = !hit; inp.value = hit ? hit.iu : ''; }
+        });
+        applyHospitalState();
 
         applyDoseFormVisibility(currentDoseForm);
         updateDosePreview();
@@ -1005,7 +1129,11 @@
             const sentence = buildDoseSentence(state);
 
             const targetInput = doseModalTargetRow.querySelector('.retail-pos-how-to-take');
-            if (targetInput) targetInput.value = sentence;
+            // A text <input> silently deletes line breaks, which is why saved
+            // sentences used to run together ("...morning.1 tablet in the
+            // evening."). Lines are now joined with " | " instead; the sticker
+            // splits them back into separate lines.
+            if (targetInput) targetInput.value = sentence.split('\n').join(' | ');
             doseModalTargetRow.dataset.doseState = JSON.stringify(state);
 
             closeDoseModal();
@@ -6172,13 +6300,17 @@
     // everyone else -- updateRowRate() already sets item.pack_size that
     // way at the point of sale (NHIMA always 'EACH', others get the
     // batch's real pack size), so this just prints whatever was saved.
-    function buildInvoiceHTML(saleData) {
+    // ONLINE INVOICE v1: logo used on the printed invoice of Online sales
+const ONLINE_INVOICE_LOGO_URL = window.location.origin + '/assets/images/griffins-medicals-online-logo.png';
+
+function buildInvoiceHTML(saleData) {
         // 🔥 FIX: this used to always say "Invoice #:" even for a
         // quotation, which made no sense on a document that isn't an
         // invoice yet. The underlying number was already correctly
         // different (QGR- prefix vs GRI-), only the label was wrong.
         const isQuotation = saleData.is_quotation;
         const docLabel = isQuotation ? 'Quotation' : 'Invoice';
+    const isOnlineInvoice = String(saleData.client_sub_type || '').toUpperCase() === 'ONLINE';
 
         return `<!DOCTYPE html>
             <html>
@@ -6231,16 +6363,38 @@
                     .footer-note p { margin: 0 0 6px; line-height: 1.6; }
 
                     @media print { @page { size: A4; margin: 12mm; } body { margin: 0; padding: 0; max-width: none; } }
+
+        /* ===== ONLINE INVOICE v1: black & white, logo header (online invoices only) ===== */
+        .online-invoice, .online-invoice * { color: #000 !important; background: #fff !important; background-image: none !important; box-shadow: none !important; }
+        .online-invoice .doc-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 3px solid #000; padding-bottom: 8px; margin-bottom: 12px; }
+        .online-invoice .company-block.with-logo { display: flex; align-items: center; gap: 14px; }
+        .online-invoice .brand-logo { width: 165px; height: auto; flex: none; display: block; }
+        .online-invoice .company-text p { margin: 2px 0 0; font-size: 0.8rem; line-height: 1.35; }
+        .online-invoice .doc-title-row { display: none; }
+        .online-invoice .header-title { font-size: 1.9rem; font-weight: 800; letter-spacing: 0.05em; text-align: right; }
+        .online-invoice .quotation-badge { border: 1.5px solid #000; }
+        .online-invoice .info-box { border: 1.5px solid #000; border-radius: 0; }
+        .online-invoice th { border-top: 2px solid #000; border-bottom: 2px solid #000; }
+        .online-invoice td { border-bottom: 1px solid #000; }
+        .online-invoice thead { display: table-header-group; }
+        .online-invoice tr, .online-invoice .totals-box, .online-invoice .footer-note, .online-invoice .collection-note { break-inside: avoid; page-break-inside: avoid; }
+        .online-invoice .totals-row.grand { border: 2.5px solid #000; border-radius: 0; }
+        .online-invoice .footer-note { border-top: 1px solid #000; }
+
                 </style>
             </head>
-            <body>
+            <body class="${isOnlineInvoice ? 'online-invoice' : ''}">
                 <div class="doc-header">
-                    <div class="company-block">
-                        <h1>${companySettings.retail_company_name}</h1>
+                    <div class="company-block${isOnlineInvoice ? ' with-logo' : ''}">
+                    ${isOnlineInvoice ? `<img class="brand-logo" src="${ONLINE_INVOICE_LOGO_URL}" alt="${companySettings.retail_company_name}">` : ''}
+                    <div class="company-text">
+                        ${isOnlineInvoice ? '' : `<h1>${companySettings.retail_company_name}</h1>`}
                         <p>${companySettings.address}</p>
                         <p>Phone: ${companySettings.retail_phone} | ZAMRA: ${companySettings.retail_zamra_number}${companySettings.retail_tpin_number ? ` | TPIN: ${companySettings.retail_tpin_number}` : ''}</p>
                     </div>
                 </div>
+                ${isOnlineInvoice ? `<div class="doc-title header-title">${docLabel.toUpperCase()}${isQuotation ? ' <span class="quotation-badge">QUOTATION</span>' : ''}</div>` : ''}
+            </div>
 
                 <div class="doc-title-row">
                     <div class="doc-title">
