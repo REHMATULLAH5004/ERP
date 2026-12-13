@@ -92,7 +92,7 @@
     <!-- Filter Bar -->
     <div class="purchase-filters">
         <div class="filter-group">
-            <input type="text" class="form-control" id="searchPurchase" placeholder="Search PO #, Supplier..." style="min-width: 200px;">
+            <input type="text" class="form-control" id="searchPurchase" placeholder="Search PO #, GRN #, Invoice #, DN #, Supplier..." style="min-width: 200px;">
             <select class="form-control" id="statusFilter">
                 <option value="">All Status</option>
                 <option value="Draft">Draft</option>
@@ -351,9 +351,17 @@
                         </div>
                         <div class="grn-field" id="grnPaymentTypeField">
                             <label>Payment Type *</label>
-                            <select class="form-control" id="grnPaymentType">
+                            <select class="form-control" id="grnPaymentType" onchange="updatePayFromVisibility()">
                                 <option value="Cash">Cash</option>
                                 <option value="Credit">Credit</option>
+                            </select>
+                        </div>
+                        <div class="grn-field" id="grnPayFromField">
+                            <label>Paid From *</label>
+                            <select class="form-control" id="grnPayFrom">
+                                <option value="1111">Cash in Hand (ZMW)</option>
+                                <option value="1121">Bank - ZMW</option>
+                                <option value="1120">Bank - USD</option>
                             </select>
                         </div>
                     </div>
@@ -518,6 +526,12 @@
                         <span id="matchInvoiceGRNTotal" class="grn-value">-</span>
                     </div>
                 </div>
+                <!-- MULTI-DN INVOICE v1: tick the other delivery notes this one invoice covers -->
+                <div id="matchInvoiceMoreWrap" style="display:none; background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:10px 14px; margin-bottom:16px;">
+                    <div style="font-weight:600; color:#92400e;">Does this invoice also cover other delivery notes from this supplier?</div>
+                    <div style="font-size:0.8rem; color:#64748b; margin-bottom:6px;">Tick them first, then enter the invoice number and total. One invoice = one payable.</div>
+                    <div id="matchInvoiceMoreList"></div>
+                </div>
                 <div class="grn-info-grid">
                     <div class="grn-field">
                         <label>Invoice Number *</label>
@@ -533,9 +547,17 @@
                     </div>
                     <div class="grn-field">
                         <label>Payment Type *</label>
-                        <select class="form-control" id="matchInvoicePaymentType">
+                        <select class="form-control" id="matchInvoicePaymentType" onchange="updatePayFromVisibility()">
                             <option value="Cash">Cash</option>
                             <option value="Credit">Credit</option>
+                        </select>
+                    </div>
+                    <div class="grn-field" id="matchPayFromField">
+                        <label>Paid From *</label>
+                        <select class="form-control" id="matchPayFrom">
+                            <option value="1111">Cash in Hand (ZMW)</option>
+                                <option value="1121">Bank - ZMW</option>
+                                <option value="1120">Bank - USD</option>
                         </select>
                     </div>
                 </div>

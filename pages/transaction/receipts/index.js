@@ -2752,7 +2752,7 @@
                     customer_type: 'WHOLESALE'
                 });
     
-                state.currentReceiptData = { customer: cust, amount, receiptNumber, paymentMethod: method, reference, notes };
+                state.currentReceiptData = { customer: cust, amount, receiptNumber, paymentMethod: method, reference, notes, isWholesale: true, receiptDate };
 
                 // 🔥 ADDED: notify the customer on WhatsApp that their
                 // payment was received -- see notifyCustomerWhatsApp()'s
@@ -3531,6 +3531,50 @@
             }
 
             const { customer, amount, receiptNumber, paymentMethod, reference, notes } = data;
+
+            // 🔥 ADDED: WHOLESALE receipts are issued by Griffins
+            // Pharmaceuticals (wholesale_company_name), with the wholesale
+            // logo and the customer's pending balance -- shown on the
+            // receipt only. Retail receipts are left exactly as before.
+            const isWholesale = !!data.isWholesale;
+            let headerName = companySettings.company_name;
+            let logoHtml = '';
+            let pendingBalanceHtml = '';
+            let receiptDateText = new Date().toLocaleString();
+            if (isWholesale) {
+                try {
+                    const { data: wRow } = await supabaseClient
+                        .from('company_settings')
+                        .select('wholesale_company_name')
+                        .eq('id', 1)
+                        .maybeSingle();
+                    headerName = (wRow && wRow.wholesale_company_name) || 'Griffins Pharmaceuticals';
+                } catch (e) {
+                    headerName = 'Griffins Pharmaceuticals';
+                }
+                logoHtml = `<img src="${window.location.origin}/assets/images/griffins-pharmaceuticals-logo.png" alt="" style="height:64px;display:block;margin:0 auto 6px;">`;
+                if (data.receiptDate) {
+                    const m = String(data.receiptDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+                    if (m) {
+                        receiptDateText = new Date(+m[1], +m[2] - 1, +m[3])
+                            .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+                    }
+                }
+                try {
+                    // Same figure as the Wholesale list on this screen
+                    // (opening balance + credit sales - all receipts).
+                    const entry = calculateWholesaleReceivables().find(c =>
+                        c.customer._customerId && c.customer._customerId === customer._customerId
+                    );
+                    if (entry) {
+                        const bal = Math.max(0, entry.receivable || 0);
+                        pendingBalanceHtml = `
+                    <div class="bal"><div class="l">Pending Balance</div><div class="v ${bal > 0.01 ? '' : 'z'}">ZK${formatNumber(bal)}</div></div>`;
+                    }
+                } catch (e) {
+                    console.warn('Could not compute pending balance for receipt:', e);
+                }
+            }
             const printWindow = window.open('', '_blank', 'width=420,height=600,scrollbars=yes');
             if (!printWindow) { safeToast('Please allow popups', 'error'); return; }
 
@@ -3549,16 +3593,22 @@
                     .amount-display{text-align:center;margin:15px 0;}
                     .amount-display .label{font-size:0.9rem;color:#475569;}
                     .amount-display .amount{font-size:2rem;font-weight:bold;color:#059669;margin:5px 0;}
+                    .header h2{text-transform:uppercase;}
+                    .bal{border:2px solid #333;padding:8px;text-align:center;margin:10px 0;}
+                    .bal .l{font-size:0.85rem;color:#475569;}
+                    .bal .v{font-size:1.4rem;font-weight:bold;color:#b91c1c;}
+                    .bal .v.z{color:#059669;}
                 </style></head>
                 <body>
                     <div class="header">
-                        <h2>${companySettings.company_name}</h2>
+                        ${logoHtml}
+                        <h2>${headerName}</h2>
                         <p>${companySettings.address}</p>
                         <p>Phone: ${companySettings.phone}</p>
                     </div>
                     <div class="receipt-info">
                         <div><span class="label">Receipt #:</span> ${receiptNumber || 'N/A'}</div>
-                        <div><span class="label">Date:</span> ${new Date().toLocaleString()}</div>
+                        <div><span class="label">Date:</span> ${receiptDateText}</div>
                         <div><span class="label">Customer:</span> ${customer._displayName || 'N/A'}</div>
                         <div><span class="label">Phone:</span> ${customer._phone || 'N/A'}</div>
                         <div><span class="label">Payment Method:</span> ${paymentMethod || 'Cash'}</div>
@@ -3569,7 +3619,7 @@
                     <div class="amount-display">
                         <div class="label">Amount Received</div>
                         <div class="amount">ZK${formatNumber(amount)}</div>
-                    </div>
+                    </div>${pendingBalanceHtml}
                     <hr>
                     <div class="footer"><p>Thank you for your payment!</p><p>This is a computer-generated receipt.</p></div>
                     <script>window.onload=function(){window.print();};<\/script>

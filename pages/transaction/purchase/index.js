@@ -205,7 +205,26 @@
         }
     }
 
-    async function createGRNAccountingEntries(grnNumber, grnTotal, currency, exchangeRate, paymentType, receiptMode = 'Invoice') {
+    // ===== PAY-FROM ACCOUNT v1 =====
+    // Cash purchases used to be hard-wired to Cash in Hand (1111). Now the
+    // user picks where the money came from: Cash in Hand, Bank - ZMW or
+    // Bank - USD. Shown only for Cash (not Credit / Delivery Note).
+    const PAY_FROM_CODES = ['1111', '1121', '1120'];
+    function updatePayFromVisibility() {
+        const isDN = (typeof getGRNReceiptMode === 'function') && getGRNReceiptMode() === 'Delivery Note';
+        const g = document.getElementById('grnPayFromField');
+        if (g) g.style.display = (!isDN && document.getElementById('grnPaymentType')?.value === 'Cash') ? '' : 'none';
+        const m = document.getElementById('matchPayFromField');
+        if (m) m.style.display = (document.getElementById('matchInvoicePaymentType')?.value === 'Cash') ? '' : 'none';
+    }
+    function defaultPayFromFor(currency) { return currency === 'USD' ? '1120' : '1111'; }
+    function readPayFrom(selectId, currency) {
+        const v = document.getElementById(selectId)?.value;
+        return PAY_FROM_CODES.includes(v) ? v : defaultPayFromFor(currency);
+    }
+    // ===== END PAY-FROM ACCOUNT v1 =====
+
+    async function createGRNAccountingEntries(grnNumber, grnTotal, currency, exchangeRate, paymentType, receiptMode = 'Invoice', payFromCode = null) {
         try {
             await ensureChartOfAccounts();
             const accountCodes = await getAccountCodesFromChartOfAccounts();
@@ -214,12 +233,12 @@
             const zmwAmount = currency === 'USD' ? grnTotal * (exchangeRate || 1) : grnTotal;
 
             const isDN = receiptMode === 'Delivery Note';
-            const creditAccount = isDN ? accountCodes.grni : (paymentType === 'Credit' ? accountCodes.accounts_payable : accountCodes.cash_zmw);
+            const creditAccount = isDN ? accountCodes.grni : (paymentType === 'Credit' ? accountCodes.accounts_payable : (payFromCode || accountCodes.cash_zmw));
             const creditDescription = isDN
                 ? `Goods received on delivery note, invoice awaited - ${grnNumber}`
                 : (paymentType === 'Credit'
                     ? `Credit purchase via ${grnNumber}`
-                    : `Cash purchase via ${grnNumber}`);
+                    : `Cash purchase via ${grnNumber}` + (payFromCode === '1120' ? ' - paid from USD account' : (payFromCode === '1121' ? ' - paid from bank (ZMW)' : '')));
 
             const journal = {
                 entry_date: new Date().toISOString().split('T')[0],
@@ -310,18 +329,27 @@
     // than one GRN (partial deliveries), so each PO maps to a list.
     async function loadGRNNumbersByPO() {
         const map = {};
+        const refMap = {};
+        const invMap = {};
         try {
             const pageSize = 1000;
             for (let from = 0; ; from += pageSize) {
                 const { data, error } = await supabaseClient
                     .from('goods_receipt_notes')
-                    .select('purchase_order_id, grn_number, created_at')
+                    .select('purchase_order_id, grn_number, created_at, invoice_number, delivery_note_number, receipt_mode, invoice_total, total_amount')
                     .order('created_at', { ascending: true })
                     .range(from, from + pageSize - 1);
                 if (error) throw error;
                 (data || []).forEach(g => {
                     if (!g.purchase_order_id || !g.grn_number) return;
                     (map[g.purchase_order_id] = map[g.purchase_order_id] || []).push(g.grn_number);
+                    // Invoice / delivery-note numbers are shown under the GRN and are searchable.
+                    const refs = (refMap[g.purchase_order_id] = refMap[g.purchase_order_id] || {});
+                    refs[g.grn_number] = { inv: g.invoice_number || '', dn: g.delivery_note_number || '' };
+                    // Amount the supplier actually invoiced against this PO (for the "Invoiced:" line).
+                    if (g.receipt_mode === 'Invoice') {
+                        invMap[g.purchase_order_id] = (invMap[g.purchase_order_id] || 0) + (parseFloat(g.invoice_total != null ? g.invoice_total : g.total_amount) || 0);
+                    }
                 });
                 if (!data || data.length < pageSize) break;
             }
@@ -329,6 +357,8 @@
             console.error('Error loading GRN numbers:', err);
         }
         state.grnByPO = map;
+        state.grnRefsByPO = refMap;
+        state.invoicedByPO = invMap;
     }
 
     async function loadPurchaseOrders() {
@@ -1364,7 +1394,11 @@
             </td>
             <td style="font-size: 0.82rem; white-space: nowrap;">
                 ${(state.grnByPO && state.grnByPO[order.id] && state.grnByPO[order.id].length)
-                    ? state.grnByPO[order.id].map(n => `<div>${n}</div>`).join('')
+                    ? state.grnByPO[order.id].map(n => {
+                        const r = (state.grnRefsByPO && state.grnRefsByPO[order.id] && state.grnRefsByPO[order.id][n]) || {};
+                        const sub = [r.inv ? 'Inv ' + r.inv : '', r.dn ? 'DN ' + r.dn : ''].filter(Boolean).join(' | ');
+                        return `<div>${n}${sub ? `<div style="font-size:0.72rem;color:#64748b;">${sub}</div>` : ''}</div>`;
+                    }).join('')
                     : '<span style="color: #cbd5e1;">&mdash;</span>'}
             </td>
             <td>${supplierName}</td>
@@ -1412,6 +1446,12 @@
         let html = '';
         if (order.total_received_amount > 0) {
             html += `<br><span style="font-size: 0.65rem; color: #10b981;">Received: ${symbol} ${formatNumber(order.total_received_amount)}</span>`;
+        }
+        // Invoiced = what the supplier's invoice(s) came to. Only shown when it differs
+        // from the received value by 1.00 or more (price change on the invoice). The order value is not changed.
+        const invoiced = state.invoicedByPO ? state.invoicedByPO[order.id] : undefined;
+        if (invoiced > 0 && Math.abs(invoiced - (order.total_received_amount || 0)) >= 1) {
+            html += `<br><span style="font-size: 0.65rem; color: #b45309;" title="Supplier invoice value differs from the order value">Invoiced: ${symbol} ${formatNumber(invoiced)}</span>`;
         }
         if (order.total_cancelled_amount > 0) {
             html += `<br><span style="font-size: 0.65rem; color: #dc2626;">Cancelled: ${symbol} ${formatNumber(order.total_cancelled_amount)}</span>`;
@@ -3653,11 +3693,14 @@
         if (notes) notes.value = '';
         if (invoiceTotal) invoiceTotal.value = '';
         if (paymentType) paymentType.value = 'Credit';
+        const payFromSel = document.getElementById('grnPayFrom');
+        if (payFromSel) payFromSel.value = defaultPayFromFor(order.currency || 'USD');
         const dnNo = document.getElementById('grnDeliveryNoteNumber');
         if (dnNo) dnNo.value = '';
         const modeInv = document.getElementById('grnReceiptModeInvoice');
         if (modeInv) modeInv.checked = true;
         toggleGRNReceiptMode();
+        updatePayFromVisibility();
 
         if (currencyDisplay) {
             currencyDisplay.textContent = state.currentGRNCurrency;
@@ -4729,6 +4772,7 @@
         // supplier was already paid in full -- that would have shown a
         // false debt for every cash purchase ever made.
         const paymentType = document.getElementById('grnPaymentType')?.value || 'Cash';
+        const payFromCode = readPayFrom('grnPayFrom', state.currentGRNCurrency || 'USD');
 
         try {
             const currency = state.currentGRNCurrency || 'USD';
@@ -4759,7 +4803,7 @@
                 if (isDN) {
                     await createGRNAccountingEntries(grn.grn_number, grnTotal, currency, exchangeRate, paymentType, 'Delivery Note');
                 } else {
-                    await createGRNAccountingEntries(grn.grn_number, invoiceTotal, currency, exchangeRate, paymentType);
+                    await createGRNAccountingEntries(grn.grn_number, invoiceTotal, currency, exchangeRate, paymentType, 'Invoice', payFromCode);
                 }
             }
 
@@ -4785,7 +4829,7 @@
     // CREATE SUPPLIER PAYABLE - ALWAYS CALLED
     // ============================================
 
-    async function createSupplierPayable(supplierId, grnId, orderId, currency, exchangeRate, grnTotal, invoiceNumber, invoiceDateOverride = null, throwOnError = false) {
+    async function createSupplierPayable(supplierId, grnId, orderId, currency, exchangeRate, grnTotal, invoiceNumber, invoiceDateOverride = null, throwOnError = false, extraNotes = null) {
         if (!supplierId || grnTotal <= 0) return;
 
         const payableData = {
@@ -4802,7 +4846,7 @@
             exchange_rate: exchangeRate,
             status: 'Pending',
             payment_terms: 'Net 30',
-            notes: `GRN: ${grnId}`,
+            notes: `GRN: ${grnId}` + (extraNotes ? ' | ' + extraNotes : ''),
             created_at: new Date().toISOString()
         };
 
@@ -5009,12 +5053,19 @@
             // (createSupplierPayable() is only called when paymentType ===
             // 'Credit') -- so its presence/absence IS the cash-vs-credit
             // signal, with no separate payment_type column needed.
-            const { data: payable, error: payableError } = await supabaseClient
+            let { data: payable, error: payableError } = await supabaseClient
                 .from('supplier_payables')
                 .select('*')
                 .eq('grn_id', grn.id)
                 .maybeSingle();
             if (payableError) console.error('Error checking supplier payable:', payableError);
+            // MULTI-DN: a GRN that shares one invoice with other delivery notes has its payable
+            // on the first GRN of that invoice; the payable's notes list every GRN id.
+            if (!payable && !payableError) {
+                const { data: shared } = await supabaseClient.from('supplier_payables').select('*')
+                    .ilike('notes', '%' + grn.id + '%').limit(1);
+                if (shared && shared.length) payable = shared[0];
+            }
             state.creditNoteSupplierPayable = payable || null;
             document.getElementById('cnPaymentType').textContent = payable
                 ? 'Credit (reduces outstanding payable first)'
@@ -5605,6 +5656,7 @@
         show('grnInvoiceNumberField', !isDN);
         show('grnInvoiceDateField', !isDN);
         show('grnPaymentTypeField', !isDN);
+        updatePayFromVisibility();
         show('grnInvoiceTotalField', !isDN);
         show('grnDeliveryNoteNumberField', isDN);
         show('grnDeliveryNoteHint', isDN, 'block');
@@ -5672,6 +5724,14 @@
         }).join('');
     }
 
+    // ===== MULTI-DN INVOICE v1 =====
+    // One supplier invoice can now cover SEVERAL delivery-note receipts of the same
+    // supplier (same currency). The user opens "Add Invoice" on any one delivery note,
+    // ticks the other delivery notes the invoice covers, checks the rates and saves once:
+    //   - ONE supplier payable for the invoice total (Credit) or one cash payment,
+    //   - ONE journal entry (clears GRNI for every delivery note, books AP/Cash once),
+    //   - every ticked GRN becomes an Invoice GRN carrying the same invoice number,
+    //   - stock quantities are never touched.
     async function openMatchInvoiceModal(grnId) {
         try {
             const { data: grn, error } = await supabaseClient
@@ -5686,19 +5746,30 @@
                 return;
             }
             closeModal('viewPOModal');
-            state.matchGRN = grn;
-            const sym = dnSymbol(grn.currency);
-            const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-            set('matchInvoiceGRNNumber', grn.grn_number);
-            set('matchInvoicePO', grn.purchase_orders?.po_number || '-');
-            set('matchInvoiceSupplier', grn.purchase_orders?.suppliers?.name || 'Unknown');
-            set('matchInvoiceDeliveryNote', grn.delivery_note_number || '-');
-            set('matchInvoiceGRNTotal', `${sym} ${formatNumber(grn.total_amount || 0)}`);
+            state.matchGRNs = [grn];
+            state.matchRates = {};
+            state.matchOthers = [];
+            try {
+                const { data: others, error: oErr } = await supabaseClient
+                    .from('goods_receipt_notes')
+                    .select('id, grn_number, entry_date, delivery_note_number, total_amount, currency, purchase_orders:purchase_order_id (po_number)')
+                    .eq('receipt_mode', 'Delivery Note')
+                    .eq('supplier_id', grn.supplier_id)
+                    .eq('currency', grn.currency)
+                    .neq('id', grn.id)
+                    .order('entry_date', { ascending: true });
+                if (oErr) throw oErr;
+                state.matchOthers = others || [];
+            } catch (oe) { console.warn('Could not load other delivery notes:', oe); }
             const num = document.getElementById('matchInvoiceNumber'); if (num) num.value = '';
             const dt = document.getElementById('matchInvoiceDate'); if (dt) dt.value = new Date().toISOString().split('T')[0];
             const pt = document.getElementById('matchInvoicePaymentType'); if (pt) pt.value = 'Credit';
+            const pfm = document.getElementById('matchPayFrom'); if (pfm) pfm.value = defaultPayFromFor((state.matchGRNs || [])[0]?.currency);
+            updatePayFromVisibility();
             const tot = document.getElementById('matchInvoiceTotal');
             if (tot) { tot.value = ''; tot.dataset.touched = ''; tot.oninput = () => { tot.dataset.touched = '1'; refreshMatchTotals(); }; }
+            renderMatchOthers();
+            renderMatchHeader();
             renderMatchInvoiceLines();
             refreshMatchTotals();
             showModal('matchInvoiceModal');
@@ -5708,127 +5779,248 @@
         }
     }
 
+    function matchSelectedIds() { return (state.matchGRNs || []).map(g => g.id); }
+
+    // Header boxes: show every GRN / PO / DN that this invoice will cover.
+    function renderMatchHeader() {
+        const grns = state.matchGRNs || [];
+        if (!grns.length) return;
+        const sym = dnSymbol(grns[0].currency);
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        set('matchInvoiceGRNNumber', grns.map(g => g.grn_number).join(', '));
+        set('matchInvoicePO', [...new Set(grns.map(g => g.purchase_orders?.po_number || '-'))].join(', '));
+        set('matchInvoiceSupplier', grns[0].purchase_orders?.suppliers?.name || 'Unknown');
+        set('matchInvoiceDeliveryNote', grns.map(g => g.delivery_note_number || '-').join(', '));
+        set('matchInvoiceGRNTotal', `${sym} ${formatNumber(grns.reduce((s, g) => s + (g.total_amount || 0), 0))}`);
+    }
+
+    // Tick-list of the supplier's other open delivery notes.
+    function renderMatchOthers() {
+        const wrap = document.getElementById('matchInvoiceMoreWrap');
+        const list = document.getElementById('matchInvoiceMoreList');
+        if (!wrap || !list) return;
+        const others = state.matchOthers || [];
+        if (!others.length) { wrap.style.display = 'none'; list.innerHTML = ''; return; }
+        wrap.style.display = 'block';
+        const sym = dnSymbol((state.matchGRNs || [])[0]?.currency);
+        const sel = new Set(matchSelectedIds());
+        list.innerHTML = others.map(g => `
+            <label style="display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid #fde68a;cursor:pointer;">
+                <input type="checkbox" ${sel.has(g.id) ? 'checked' : ''} onchange="toggleMatchGRN('${g.id}', this.checked)">
+                <strong>${g.grn_number}</strong>
+                <span style="color:#64748b;">PO ${g.purchase_orders?.po_number || '-'}${g.delivery_note_number ? ' | DN ' + g.delivery_note_number : ''} | ${g.entry_date || ''}</span>
+                <span style="margin-left:auto;">${sym} ${formatNumber(g.total_amount || 0)}</span>
+            </label>`).join('');
+    }
+
+    function captureMatchRates() {
+        state.matchRates = state.matchRates || {};
+        (state.matchGRNs || []).forEach(g => (g.goods_receipt_lines || []).forEach(l => {
+            const v = parseFloat(document.getElementById('matchRate_' + l.id)?.value);
+            if (!isNaN(v)) state.matchRates[l.id] = v;
+        }));
+    }
+
+    async function toggleMatchGRN(id, checked) {
+        try {
+            captureMatchRates();
+            if (checked) {
+                if (matchSelectedIds().includes(id)) return;
+                const { data: g, error } = await supabaseClient
+                    .from('goods_receipt_notes')
+                    .select('*, goods_receipt_lines (*), purchase_orders:purchase_order_id (po_number, suppliers:supplier_id (name))')
+                    .eq('id', id)
+                    .single();
+                if (error) throw error;
+                if (g.receipt_mode !== 'Delivery Note') {
+                    showToast(g.grn_number + ' already has an invoice attached.', 'warning');
+                    state.matchOthers = (state.matchOthers || []).filter(o => o.id !== id);
+                } else {
+                    state.matchGRNs.push(g);
+                }
+            } else {
+                if (id === state.matchGRNs[0].id) return;   // the one you started from stays
+                state.matchGRNs = state.matchGRNs.filter(g => g.id !== id);
+            }
+            const tot = document.getElementById('matchInvoiceTotal');
+            if (tot) tot.dataset.touched = '';              // total follows the lines again
+            renderMatchOthers();
+            renderMatchHeader();
+            renderMatchInvoiceLines();
+            refreshMatchTotals();
+        } catch (e) {
+            console.error('Could not add delivery note:', e);
+            showToast('Could not add that delivery note: ' + (e.message || e), 'error');
+            renderMatchOthers();
+        }
+    }
+
+    // Every line of every selected GRN, in one list (same order everywhere).
+    function matchFlatLines() {
+        const out = [];
+        (state.matchGRNs || []).forEach(g => (g.goods_receipt_lines || []).forEach(l => out.push({ l, grn: g })));
+        return out;
+    }
+
     function renderMatchInvoiceLines() {
-        const grn = state.matchGRN;
+        const grns = state.matchGRNs || [];
         const body = document.getElementById('matchInvoiceLinesBody');
-        if (!grn || !body) return;
-        const sym = dnSymbol(grn.currency);
-        body.innerHTML = (grn.goods_receipt_lines || []).map((l, i) => `
+        if (!grns.length || !body) return;
+        const sym = dnSymbol(grns[0].currency);
+        const multi = grns.length > 1;
+        const saved = state.matchRates || {};
+        body.innerHTML = matchFlatLines().map(({ l, grn }) => {
+            const rate = saved[l.id] !== undefined ? saved[l.id] : (l.purchase_rate || 0);
+            return `
             <tr>
-                <td>${l.product_name || ''}</td>
+                <td>${l.product_name || ''}${multi ? `<div style="font-size:0.72rem;color:#64748b;">${grn.grn_number}${grn.delivery_note_number ? ' | DN ' + grn.delivery_note_number : ''}</div>` : ''}</td>
                 <td>${l.batch_number || ''}</td>
                 <td style="text-align:right;">${l.received_quantity} x ${l.pack_size || 1}</td>
                 <td style="text-align:right;">${sym} ${formatNumber(l.purchase_rate || 0)}</td>
-                <td><input type="number" step="0.01" min="0" class="form-control" style="max-width:110px;text-align:right;" id="matchRate_${i}" value="${l.purchase_rate || 0}" oninput="refreshMatchTotals()"></td>
-                <td style="text-align:right;" id="matchLineTotal_${i}">${sym} ${formatNumber((l.received_quantity || 0) * (l.purchase_rate || 0))}</td>
-            </tr>`).join('');
+                <td><input type="number" step="0.01" min="0" class="form-control" style="max-width:110px;text-align:right;" id="matchRate_${l.id}" value="${rate}" oninput="refreshMatchTotals()"></td>
+                <td style="text-align:right;" id="matchLineTotal_${l.id}">${sym} ${formatNumber((l.received_quantity || 0) * rate)}</td>
+            </tr>`;
+        }).join('');
     }
 
     function getMatchRates() {
-        const grn = state.matchGRN;
-        return (grn?.goods_receipt_lines || []).map((l, i) => {
-            const v = parseFloat(document.getElementById('matchRate_' + i)?.value);
+        return matchFlatLines().map(({ l }) => {
+            const v = parseFloat(document.getElementById('matchRate_' + l.id)?.value);
             return isNaN(v) ? (l.purchase_rate || 0) : v;
         });
     }
 
     function refreshMatchTotals() {
-        const grn = state.matchGRN;
-        if (!grn) return;
-        const sym = dnSymbol(grn.currency);
+        const grns = state.matchGRNs || [];
+        if (!grns.length) return;
+        const sym = dnSymbol(grns[0].currency);
+        const flat = matchFlatLines();
         const rates = getMatchRates();
         let linesTotal = 0;
-        (grn.goods_receipt_lines || []).forEach((l, i) => {
+        flat.forEach(({ l }, i) => {
             const t = (l.received_quantity || 0) * rates[i];
             linesTotal += t;
-            const el = document.getElementById('matchLineTotal_' + i);
+            const el = document.getElementById('matchLineTotal_' + l.id);
             if (el) el.textContent = `${sym} ${formatNumber(t)}`;
         });
-        const extras = (grn.freight || 0) + (grn.insurance || 0);
+        const extras = grns.reduce((s, g) => s + (g.freight || 0) + (g.insurance || 0), 0);
         const computed = Math.round((linesTotal + extras) * 100) / 100;
+        const dnTotal = grns.reduce((s, g) => s + (g.total_amount || 0), 0);
         const tot = document.getElementById('matchInvoiceTotal');
         if (tot && !tot.dataset.touched) tot.value = computed.toFixed(2);
         const entered = parseFloat(tot?.value) || 0;
         const info = document.getElementById('matchInvoiceVariance');
         if (info) {
             const diffVsLines = entered - computed;
-            const diffVsDN = entered - (grn.total_amount || 0);
-            info.innerHTML = `Lines${extras ? ' + freight/insurance' : ''}: <strong>${sym} ${formatNumber(computed)}</strong>`
+            const diffVsDN = entered - dnTotal;
+            info.innerHTML = (grns.length > 1 ? `<strong>${grns.length} delivery notes on this invoice</strong> &nbsp;|&nbsp; ` : '')
+                + `Lines${extras ? ' + freight/insurance' : ''}: <strong>${sym} ${formatNumber(computed)}</strong>`
                 + (Math.abs(diffVsLines) >= 0.01 ? ` &nbsp;|&nbsp; <span style="color:#dc2626;">invoice total differs from lines by ${sym} ${formatNumber(diffVsLines)}</span>` : ` &nbsp;<span style="color:#16a34a;">&#10003; matches lines</span>`)
-                + ` &nbsp;|&nbsp; Change vs delivery-note value: <strong style="color:${Math.abs(diffVsDN) < 0.01 ? '#16a34a' : '#b45309'};">${sym} ${formatNumber(diffVsDN)}</strong>`;
+                + ` &nbsp;|&nbsp; Change vs delivery-note value${grns.length > 1 ? 's' : ''}: <strong style="color:${Math.abs(diffVsDN) < 0.01 ? '#16a34a' : '#b45309'};">${sym} ${formatNumber(diffVsDN)}</strong>`;
         }
     }
 
     function closeMatchInvoiceModal() {
         closeModal('matchInvoiceModal');
-        state.matchGRN = null;
+        state.matchGRNs = null;
+        state.matchOthers = null;
+        state.matchRates = null;
     }
 
     async function submitMatchInvoice() {
         const btn = document.getElementById('matchInvoiceSubmitBtn');
         if (btn?.disabled) return;
-        const grn = state.matchGRN;
-        if (!grn) { showToast('No GRN selected', 'error'); return; }
+        const grns = state.matchGRNs || [];
+        if (!grns.length) { showToast('No GRN selected', 'error'); return; }
+        const primary = grns[0];
 
         const invoiceNumber = (document.getElementById('matchInvoiceNumber')?.value || '').trim();
         const invoiceDate = document.getElementById('matchInvoiceDate')?.value || new Date().toISOString().split('T')[0];
         const invoiceTotal = parseFloat(document.getElementById('matchInvoiceTotal')?.value) || 0;
         const paymentType = document.getElementById('matchInvoicePaymentType')?.value || 'Credit';
+        const matchPayFromCode = readPayFrom('matchPayFrom', primary.currency);
         if (!invoiceNumber) { showToast('Please enter the invoice number', 'error'); return; }
         if (invoiceTotal <= 0) { showToast('Please enter the invoice total', 'error'); return; }
 
-        const sym = dnSymbol(grn.currency);
-        const lines = grn.goods_receipt_lines || [];
+        const sym = dnSymbol(primary.currency);
+        const flat = matchFlatLines();
         const newRates = getMatchRates();
-        const changed = lines.map((l, i) => Math.abs(newRates[i] - (l.purchase_rate || 0)) >= 0.0001);
+        const changed = flat.map(({ l }, i) => Math.abs(newRates[i] - (l.purchase_rate || 0)) >= 0.0001);
         const anyChange = changed.some(Boolean);
-        if (!confirm(`Attach invoice ${invoiceNumber} (${sym} ${formatNumber(invoiceTotal)}) to ${grn.grn_number}?\n\n`
-            + (paymentType === 'Credit' ? 'A supplier payable will be created.' : 'It will be posted as a cash payment.')
+        const grnLabel = grns.map(g => g.grn_number).join(', ');
+        if (!confirm(`Attach invoice ${invoiceNumber} (${sym} ${formatNumber(invoiceTotal)}) to ${grns.length > 1 ? grns.length + ' delivery notes: ' : ''}${grnLabel}?\n\n`
+            + (paymentType === 'Credit' ? 'ONE supplier payable will be created for the invoice total.' : 'It will be posted as ONE cash payment.')
             + (anyChange ? '\nSome rates changed: the stock cost will be updated. Stock quantities are NOT touched.' : '\nStock quantities and costs stay as they are.'))) return;
 
         if (btn) { btn.disabled = true; btn.dataset.html = btn.innerHTML; btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...'; }
 
-        const rate = grn.currency === 'USD' ? (grn.exchange_rate || 1) : 1;
-        const toZmw = v => Math.round(v * rate * 100) / 100;
-        let claimed = false, payableCreated = false;
+        const rateOf = g => g.currency === 'USD' ? (g.exchange_rate || 1) : 1;
+        const toZmwG = (g, v) => Math.round(v * rateOf(g) * 100) / 100;
+        const claimedGrns = [];
+        let payableCreated = false;
         try {
-            // 1) CLAIM the GRN (only succeeds while it is still a delivery note), so a double
+            // New value of each GRN (its lines at the invoice rates + freight/insurance).
+            const grnNew = {};
+            grns.forEach(g => {
+                let t = 0;
+                flat.forEach(({ l, grn }, i) => { if (grn.id === g.id) t += (l.received_quantity || 0) * newRates[i]; });
+                grnNew[g.id] = Math.round((t + (g.freight || 0) + (g.insurance || 0)) * 100) / 100;
+            });
+            // Share of the invoice total that belongs to each GRN (adds up exactly to the invoice total).
+            const shares = {};
+            if (grns.length === 1) {
+                shares[primary.id] = invoiceTotal;
+            } else {
+                const sumNew = grns.reduce((s, g) => s + grnNew[g.id], 0);
+                let given = 0;
+                grns.forEach((g, i) => {
+                    if (i === grns.length - 1) shares[g.id] = Math.round((invoiceTotal - given) * 100) / 100;
+                    else {
+                        shares[g.id] = Math.round((sumNew > 0 ? invoiceTotal * grnNew[g.id] / sumNew : invoiceTotal / grns.length) * 100) / 100;
+                        given += shares[g.id];
+                    }
+                });
+            }
+            const coverNote = grns.length > 1
+                ? `Invoice ${invoiceNumber} covers: ` + grns.map(g => g.grn_number + (g.delivery_note_number ? ' (DN ' + g.delivery_note_number + ')' : '')).join(', ')
+                : null;
+
+            // 1) CLAIM every GRN (only succeeds while it is still a delivery note), so a double
             //    click / second tab can never book the invoice twice.
-            const newLinesTotal = lines.reduce((sum, l, i) => sum + (l.received_quantity || 0) * newRates[i], 0);
-            const newGrnTotal = Math.round((newLinesTotal + (grn.freight || 0) + (grn.insurance || 0)) * 100) / 100;
-            const { data: claim, error: claimErr } = await supabaseClient
-                .from('goods_receipt_notes')
-                .update({
+            for (const g of grns) {
+                const upd = {
                     receipt_mode: 'Invoice',
                     invoice_number: invoiceNumber,
                     invoice_date: invoiceDate,
-                    invoice_total: invoiceTotal,
-                    total_amount: newGrnTotal,
+                    invoice_total: shares[g.id],
+                    total_amount: grnNew[g.id],
                     invoice_matched_at: new Date().toISOString()
-                })
-                .eq('id', grn.id)
-                .eq('receipt_mode', 'Delivery Note')
-                .select('id');
-            if (claimErr) throw claimErr;
-            if (!claim || claim.length === 0) {
-                showToast('This GRN was already invoiced by someone else. Refreshing the list.', 'warning');
-                closeMatchInvoiceModal();
-                await loadPendingInvoiceGRNs();
-                return;
+                };
+                if (coverNote) upd.notes = [g.notes, coverNote].filter(Boolean).join(' | ');
+                const { data: claim, error: claimErr } = await supabaseClient
+                    .from('goods_receipt_notes')
+                    .update(upd)
+                    .eq('id', g.id)
+                    .eq('receipt_mode', 'Delivery Note')
+                    .select('id');
+                if (claimErr) throw claimErr;
+                if (!claim || claim.length === 0) throw new Error(g.grn_number + ' was already invoiced by someone else');
+                claimedGrns.push(g);
             }
-            claimed = true;
 
             // 2) Work out the cost change in ZMW, and how much of it belongs to stock already sold.
             const accountCodes = await getAccountCodesFromChartOfAccounts();
+            const productIds = [...new Set(flat.map(({ l }) => l.product_id).filter(Boolean))];
             const { data: batchRows } = await supabaseClient
                 .from('batches')
                 .select('id, product_id, batch_number, expiry_date, total_qty, remaining_qty, cost_price, created_at')
-                .in('product_id', [...new Set(lines.map(l => l.product_id).filter(Boolean))].length ? [...new Set(lines.map(l => l.product_id).filter(Boolean))] : ['00000000-0000-0000-0000-000000000000']);
-            const grnTime = new Date(grn.created_at || Date.now()).getTime();
+                .in('product_id', productIds.length ? productIds : ['00000000-0000-0000-0000-000000000000']);
             const batchUpdates = [];
             let cogsPart = 0;
-            lines.forEach((l, i) => {
+            flat.forEach(({ l, grn }, i) => {
                 if (!changed[i]) return;
+                const rate = rateOf(grn);
+                const grnTime = new Date(grn.created_at || Date.now()).getTime();
                 const pack = l.pack_size || 1;
                 const units = (l.received_quantity || 0) * pack;
                 const oldUnit = (l.purchase_rate || 0) / pack * rate;
@@ -5852,29 +6044,32 @@
                 }
             });
 
-            // 3) Supplier payable (Credit only).
+            // 3) ONE supplier payable for the whole invoice (Credit only). It hangs on the first
+            //    GRN; its notes list the other GRNs so credit notes can still find it.
             if (paymentType === 'Credit') {
-                await createSupplierPayable(grn.supplier_id, grn.id, grn.purchase_order_id, grn.currency, grn.exchange_rate, invoiceTotal, invoiceNumber, invoiceDate, true);
+                const extra = grns.length > 1 ? 'GRNs: ' + grns.map(g => g.id).join(',') + ' | ' + coverNote : null;
+                await createSupplierPayable(primary.supplier_id, primary.id, primary.purchase_order_id, primary.currency, primary.exchange_rate, invoiceTotal, invoiceNumber, invoiceDate, true, extra);
                 payableCreated = true;
             }
 
-            // 4) Journal: clear GRNI (what was booked at receiving), book AP/Cash at the invoice
-            //    total, and put any difference into Inventory (and COGS for the already-sold part).
-            const oldZmw = toZmw(grn.total_amount || 0);
-            const newZmw = toZmw(invoiceTotal);
+            // 4) Journal: clear GRNI (what was booked at receiving, every GRN), book AP/Cash once at the
+            //    invoice total, and put any difference into Inventory (and COGS for the already-sold part).
+            const oldZmw = Math.round(grns.reduce((s, g) => s + toZmwG(g, g.total_amount || 0), 0) * 100) / 100;
+            const newZmw = toZmwG(primary, invoiceTotal);
             const cogsZmw = Math.round(cogsPart * 100) / 100;
             const diff = Math.round((newZmw - oldZmw) * 100) / 100;
             const inventoryAdj = Math.round((diff - cogsZmw) * 100) / 100;
+            const tag = grns.length > 1 ? grnLabel : primary.grn_number;
             const entries = [
-                { account: accountCodes.grni, amount: oldZmw, desc: `Clear goods received not invoiced - ${grn.grn_number}` },
-                { account: paymentType === 'Credit' ? accountCodes.accounts_payable : accountCodes.cash_zmw, amount: -newZmw, desc: `${paymentType === 'Credit' ? 'Credit' : 'Cash'} purchase - invoice ${invoiceNumber} (${grn.grn_number})` },
-                { account: accountCodes.inventory, amount: inventoryAdj, desc: `Invoice cost adjustment - ${grn.grn_number}` },
-                { account: accountCodes.cogs, amount: cogsZmw, desc: `Invoice cost adjustment on stock already sold - ${grn.grn_number}` }
+                { account: accountCodes.grni, amount: oldZmw, desc: `Clear goods received not invoiced - ${tag}` },
+                { account: paymentType === 'Credit' ? accountCodes.accounts_payable : matchPayFromCode, amount: -newZmw, desc: `${paymentType === 'Credit' ? 'Credit' : 'Cash'} purchase - invoice ${invoiceNumber} (${tag})` + (paymentType !== 'Credit' && matchPayFromCode === '1120' ? ' - paid from USD account' : '') },
+                { account: accountCodes.inventory, amount: inventoryAdj, desc: `Invoice cost adjustment - ${tag}` },
+                { account: accountCodes.cogs, amount: cogsZmw, desc: `Invoice cost adjustment on stock already sold - ${tag}` }
             ].filter(e => Math.abs(e.amount) >= 0.005);
             const { data: je, error: jeErr } = await withAuthRetry(() => supabaseClient.from('journal_entries').insert([{
                 entry_date: new Date().toISOString().split('T')[0],
-                reference: `${grn.grn_number}-INV`,
-                description: `Invoice ${invoiceNumber} attached to ${grn.grn_number}` + (grn.currency === 'USD' ? ` (USD ${formatNumber(invoiceTotal)} @ ${grn.exchange_rate})` : ''),
+                reference: `${primary.grn_number}-INV`,
+                description: `Invoice ${invoiceNumber} attached to ${tag}` + (primary.currency === 'USD' ? ` (USD ${formatNumber(invoiceTotal)} @ ${primary.exchange_rate})` : ''),
                 journal_number: `INV-${new Date().getFullYear()}-${String(Math.floor(Math.random() * 1000000)).padStart(6, '0')}`,
                 status: 'Posted',
                 created_at: new Date().toISOString()
@@ -5894,11 +6089,12 @@
 
             // 5) Everything that can fail has succeeded -- now apply the new rates to the GRN lines and batches.
             let costWarn = false;
-            for (let i = 0; i < lines.length; i++) {
+            for (let i = 0; i < flat.length; i++) {
                 if (!changed[i]) continue;
+                const l = flat[i].l;
                 const { error: lErr } = await supabaseClient.from('goods_receipt_lines')
-                    .update({ purchase_rate: newRates[i], total_amount: (lines[i].received_quantity || 0) * newRates[i] })
-                    .eq('id', lines[i].id);
+                    .update({ purchase_rate: newRates[i], total_amount: (l.received_quantity || 0) * newRates[i] })
+                    .eq('id', l.id);
                 if (lErr) { console.error('Line rate update failed', lErr); costWarn = true; }
             }
             for (const u of batchUpdates) {
@@ -5907,7 +6103,7 @@
                 if (bErr) { console.error('Batch cost update failed', bErr); costWarn = true; }
             }
 
-            showToast(`Invoice ${invoiceNumber} attached to ${grn.grn_number}.` + (paymentType === 'Credit' ? ' Payable created.' : ''), 'success');
+            showToast(`Invoice ${invoiceNumber} attached to ${grnLabel}.` + (paymentType === 'Credit' ? ' Payable created.' : ''), 'success');
             if (costWarn) showToast('Invoice saved, but some batch costs could not be updated - please check the stock cost of the changed lines.', 'warning');
             closeMatchInvoiceModal();
             await loadPendingInvoiceGRNs();
@@ -5916,17 +6112,20 @@
             console.error('Error attaching invoice:', e);
             // Roll back what we can so the user can simply try again.
             try {
-                if (payableCreated) await supabaseClient.from('supplier_payables').delete().eq('grn_id', grn.id);
-                if (claimed) await supabaseClient.from('goods_receipt_notes').update({
-                    receipt_mode: 'Delivery Note', invoice_number: null, invoice_date: null, invoice_total: null,
-                    total_amount: grn.total_amount, invoice_matched_at: null
-                }).eq('id', grn.id);
+                if (payableCreated) await supabaseClient.from('supplier_payables').delete().eq('grn_id', primary.id);
+                for (const g of claimedGrns) {
+                    await supabaseClient.from('goods_receipt_notes').update({
+                        receipt_mode: 'Delivery Note', invoice_number: null, invoice_date: null, invoice_total: null,
+                        total_amount: g.total_amount, invoice_matched_at: null, notes: g.notes || ''
+                    }).eq('id', g.id);
+                }
             } catch (rb) { console.error('Rollback failed', rb); }
             showToast('Could not attach the invoice: ' + (e.message || e) + ' (nothing was changed, please try again)', 'error');
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = btn.dataset.html || '<i class="fa-solid fa-check-circle"></i> Save Invoice'; }
         }
     }
+    // ===== END MULTI-DN INVOICE v1 =====
 
     // ============================================
     // STATS AND OVERDUE FUNCTIONS
@@ -6566,7 +6765,9 @@
             filtered = filtered.filter(o => 
                 (o.po_number || '').toLowerCase().includes(searchTerm) ||
                 (o.suppliers?.name || '').toLowerCase().includes(searchTerm) ||
-                ((state.grnByPO && state.grnByPO[o.id]) || []).some(n => String(n).toLowerCase().includes(searchTerm))
+                ((state.grnByPO && state.grnByPO[o.id]) || []).some(n => String(n).toLowerCase().includes(searchTerm)) ||
+                Object.values((state.grnRefsByPO && state.grnRefsByPO[o.id]) || {}).some(r =>
+                    String(r.inv || '').toLowerCase().includes(searchTerm) || String(r.dn || '').toLowerCase().includes(searchTerm))
             );
         }
         if (statusFilter) {
@@ -6897,9 +7098,11 @@
     window.confirmCancelRemainingPO = confirmCancelRemainingPO;
     window.receiveAllItems = receiveAllItems;
     window.toggleGRNReceiptMode = toggleGRNReceiptMode;
+    window.updatePayFromVisibility = updatePayFromVisibility;
     window.openMatchInvoiceModal = openMatchInvoiceModal;
     window.closeMatchInvoiceModal = closeMatchInvoiceModal;
     window.submitMatchInvoice = submitMatchInvoice;
+    window.toggleMatchGRN = toggleMatchGRN;
     window.refreshMatchTotals = refreshMatchTotals;
     window.clearReceivedItems = clearReceivedItems;
     window.checkOverduePOs = checkOverduePOs;
@@ -6940,4 +7143,4 @@
     makeSelectSearchable('reorderCategory', { matchMode: 'contains', getLabel: opt => opt.textContent });
 
     console.log("✅ Purchase module initialized successfully!");
-})();
+})();
