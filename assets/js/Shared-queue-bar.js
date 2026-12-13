@@ -430,4 +430,34 @@ window.initQueueBar = function initQueueBar() {
 
     resyncServingFromDb();
     setInterval(resyncServingFromDb, 60000);
+
+    // ============================================
+    // 🔥 ADDED: "THIS COUNTER IS OPEN" HEARTBEAT (for the waiting-room TVs)
+    // ============================================
+    // The TV display shows only the counters that are open. A counter counts
+    // as open while a staff member is signed in at it, so every 30 seconds this
+    // page refreshes one row in queue_counter_presence (one row per counter).
+    // The TV treats a row older than 90 seconds as closed, so a counter closes
+    // by itself shortly after the staff member signs out or closes the tab.
+    // If the table is missing or the call fails, nothing else is affected.
+    let lastBeatCounter = null;
+    async function counterHeartbeat() {
+        try {
+            const st = stageForCounter(counter);
+            if (!counter || !st) return;
+            if (lastBeatCounter && lastBeatCounter !== counter) {
+                // moved to another counter: free the old one straight away
+                await supabaseClient.from('queue_counter_presence').delete().eq('counter', lastBeatCounter);
+                lastBeatCounter = null;
+            }
+            const { error } = await supabaseClient
+                .from('queue_counter_presence')
+                .upsert({ counter: counter, stage: st, last_seen: new Date().toISOString() }, { onConflict: 'counter' });
+            if (!error) lastBeatCounter = counter;
+        } catch (e) {
+            // non-fatal: the TV just falls back to the counters that are serving someone
+        }
+    }
+    counterHeartbeat();
+    setInterval(counterHeartbeat, 30000);
 };

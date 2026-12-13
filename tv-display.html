@@ -59,120 +59,101 @@
     -->
 
     <style>
+        /* ===== NEW FULL-WIDTH SCREEN (replaces the old two-column animated board) =====
+           One fixed 1920x1080 board scaled to fit the TV (see fitBoard()). */
         * { box-sizing: border-box; margin: 0; padding: 0; }
         html, body { width: 100%; height: 100%; overflow: hidden; }
-        body {
-            position: relative;
-            font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
-            background: #e9f1f8;
-            color: #0f172a;
-        }
-        /* Everything is laid out on a fixed 1920x1080 board that is scaled to
-           fit whatever screen/TV the page is opened on (see fitBoard()). */
-        #tv {
-            position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
-            transform-origin: 0 0; overflow: hidden;
-            background: linear-gradient(180deg, #e9f1f8 0%, #f5f9fc 100%);
-        }
-        .abs { position: absolute; }
-        .top { left: 0; top: 0; width: 1920px; height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 40px; background: #fff; border-bottom: 1px solid #d6e2ee; }
-        .brand { font-size: 26px; font-weight: 700; color: #0f3d7a; letter-spacing: .3px; display: flex; align-items: center; gap: 10px; }
+        body { position: relative; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; background: #eaf1fb; color: #0b1f44; }
+        #tv { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden;
+              background: #eaf1fb; display: flex; flex-direction: column; padding: 16px 22px 18px; gap: 14px; }
+
+        .top { display: flex; align-items: center; gap: 20px; height: 64px; flex: none; }
+        .brand { font-size: 40px; font-weight: 700; color: #0f4fa8; display: flex; align-items: center; gap: 12px; white-space: nowrap; }
         .brand i { color: #2563eb; }
-        .top-right { display: flex; align-items: center; gap: 20px; }
-        .clock { font-size: 28px; font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; }
-        #voiceToggleBtn { background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; border-radius: 8px; padding: 8px 14px; font-size: 20px; cursor: pointer; }
+        .top-right { margin-left: auto; display: flex; align-items: center; gap: 20px; }
+        .clock { font-size: 46px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        #voiceToggleBtn { background: #fff; border: 1px solid #cbd5e1; color: #475569; border-radius: 8px; padding: 8px 14px; font-size: 22px; cursor: pointer; }
 
-        .b { --c: #0f4fa8; --c2: #2563eb; --soft: #e3eefc; --floor: #eef4fc; }
-        .g { --c: #0e7a4a; --c2: #16a05f; --soft: #e2f4ea; --floor: #eef8f2; }
+        #root { flex: 1; min-height: 0; display: flex; gap: 20px; }
+        .room { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+        .b { --c: #0f4fa8; --c2: #2563eb; --pale: #e8f0fc; --soft: #c3d3ee; }
+        .g { --c: #0e7a4a; --c2: #16a05f; --pale: #e2f4ea; --soft: #b8dcc8; }
 
-        .banner { position: relative; width: 912px; height: 100px; border-radius: 12px; background: var(--c); color: #fff; text-align: center; padding-top: 10px; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
-        .banner h1 { font-size: 54px; line-height: 1; font-weight: 800; letter-spacing: 2px; }
-        .banner p { font-size: 24px; margin-top: 4px; font-weight: 600; opacity: .95; }
-        .bl, .br { position: absolute; top: 0; height: 100px; display: flex; align-items: center; gap: 12px; }
-        .bl { left: 26px; } .br { right: 26px; }
-        .bl .n { font-size: 60px; font-weight: 800; line-height: 1; min-width: 40px; text-align: center; }
-        .bl .t { font-size: 22px; font-weight: 600; opacity: .9; text-align: left; }
-        .br .nx { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 15px; font-weight: 700; letter-spacing: 2px; }
-        .br .nx b { font-size: 40px; letter-spacing: 0; background: #fff; color: var(--c); border-radius: 10px; padding: 0 16px; line-height: 1.15; font-variant-numeric: tabular-nums; min-width: 90px; }
+        .main { flex: 1; display: grid; grid-template-columns: 1.32fr 1fr; gap: 18px; min-height: 0; }
+        .left, .right { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+        .panel-h { background: var(--c); color: #fff; border-radius: 14px; padding: 8px 24px; display: flex; align-items: center; justify-content: space-between; flex: none; }
+        .panel-h .t { font-size: 46px; font-weight: 800; letter-spacing: 2px; }
+        .panel-h .s { font-size: 28px; opacity: .92; }
 
-        /* counter card */
-        .cc { position: absolute; width: 288px; height: 396px; background: #fff; border-radius: 14px; border: 3px solid var(--soft); overflow: hidden; box-shadow: 0 3px 10px rgba(15,23,42,.08); transition: border-color .3s, box-shadow .3s; }
-        .plate { height: 56px; background: var(--c2); color: #fff; font-size: 26px; font-weight: 700; text-align: center; padding-top: 12px; padding-left: 44px; position: relative; }
-        .circle { position: absolute; left: 12px; top: 7px; width: 40px; height: 40px; border-radius: 50%; background: #fff; color: var(--c); font-weight: 800; font-size: 24px; display: flex; align-items: center; justify-content: center; border: 3px solid var(--c); padding: 0; }
-        .art { position: relative; height: 150px; background: linear-gradient(#f4f8fc, #e8eff7); overflow: hidden; }
-        .art .clerk { position: absolute; left: 112px; top: 14px; width: 64px; height: 128px; }
-        .desk { position: absolute; left: 0; right: 0; bottom: 0; height: 70px; background: var(--c); border-top: 8px solid var(--c2); }
-        .desk:after { content: ""; position: absolute; left: 18px; right: 18px; top: 14px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); }
-        .monitor { position: absolute; left: 30px; bottom: 66px; width: 54px; height: 38px; background: #1e293b; border-radius: 4px; border: 3px solid #334155; }
-        .monitor:after { content: ""; position: absolute; left: 12px; right: 12px; bottom: -12px; height: 9px; background: #334155; }
-        .monitor i { position: absolute; left: 6px; right: 6px; top: 7px; height: 3px; background: #38bdf8; box-shadow: 0 7px 0 #38bdf8, 0 14px 0 #7dd3fc; }
-        .zone { position: relative; height: 190px; background: var(--floor); border-top: 3px solid var(--soft); }
-        .info { position: absolute; left: 98px; right: 2px; top: 12px; text-align: center; }
-        .lab { font-size: 15px; white-space: nowrap; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #64748b; min-height: 20px; }
-        .tok { font-size: 60px; line-height: 1.05; font-weight: 800; color: var(--c); font-variant-numeric: tabular-nums; }
-        .pn { font-size: 23px; font-weight: 600; color: #1e293b; line-height: 1.15; word-break: break-word; }
-        .cc.idle .tok { font-size: 48px; color: #b6c2d0; }
-        .cc.idle .pn { color: #94a3b8; font-size: 20px; font-weight: 500; }
-        .cc.serving { border-color: var(--c2); }
-        .cc.called { border-color: #f59e0b; box-shadow: 0 0 0 7px rgba(245,158,11,.30), 0 3px 10px rgba(15,23,42,.1); animation: pulse 1s ease-in-out infinite; }
-        .cc.called .lab { color: #b45309; }
-        @keyframes pulse { 50% { box-shadow: 0 0 0 13px rgba(245,158,11,.10), 0 3px 10px rgba(15,23,42,.1); } }
+        /* counters: only the OPEN ones are drawn */
+        .counters { flex: 1; display: flex; gap: 14px; min-height: 0; }
+        .c { flex: 1; background: #fff; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 2px 8px rgba(15,23,42,.14); min-width: 0; }
+        .c.serving { outline: 5px solid var(--c2); }
+        .c.called { outline: 6px solid #f59e0b; animation: pulse 1s ease-in-out infinite; }
+        @keyframes pulse { 50% { outline-color: rgba(245,158,11,.35); } }
+        .c .h { background: var(--c2); color: #fff; font-weight: 800; padding: 8px 16px; display: flex; align-items: center; gap: 12px; flex: none; white-space: nowrap; overflow: hidden; }
+        .c .h .n { background: #fff; color: var(--c2); width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 30px; flex: none; }
+        .desk { height: 116px; background: linear-gradient(#f4f8ff, #e3edfb); flex: none; display: flex; justify-content: center; align-items: flex-end; overflow: hidden; border-bottom: 14px solid var(--c); }
+        .desk svg { height: 116px; }
+        .cb { flex: 1; display: flex; align-items: center; justify-content: center; gap: 14px; padding: 14px 8px 8px; min-height: 0; }
+        .cb .pt { flex: none; width: auto; animation: breathe 3.2s ease-in-out infinite; }
+        .cb .pt svg { height: 100%; width: auto; display: block; }
+        .info { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
+        .lab { letter-spacing: 2px; font-weight: 700; color: #475a7a; }
+        .c.called .lab { color: #b45309; }
+        .num { line-height: 1; font-weight: 900; color: var(--c); }
+        .nm { font-weight: 700; line-height: 1.05; word-break: break-word; }
+        .free { font-weight: 600; color: #7b8aa6; line-height: 1.15; text-align: center; }
+        /* sizes depend on how many counters are open (1 / 2 / 3) */
+        .counters.n1 .h { font-size: 40px; } .counters.n1 .lab { font-size: 30px; } .counters.n1 .num { font-size: 150px; } .counters.n1 .nm { font-size: 64px; } .counters.n1 .free { font-size: 60px; } .counters.n1 .pt { height: 240px; }
+        .counters.n2 .h { font-size: 36px; } .counters.n2 .lab { font-size: 24px; } .counters.n2 .num { font-size: 104px; } .counters.n2 .nm { font-size: 44px; } .counters.n2 .free { font-size: 50px; } .counters.n2 .pt { height: 210px; }
+        .counters.n3 .h { font-size: 30px; } .counters.n3 .lab { font-size: 20px; } .counters.n3 .num { font-size: 80px; } .counters.n3 .nm { font-size: 32px; } .counters.n3 .free { font-size: 38px; } .counters.n3 .pt { height: 150px; }
 
-        /* waiting area */
-        .qz { width: 912px; height: 190px; border-radius: 14px; background: var(--floor); border: 3px solid var(--soft); }
-        .qz .floor { position: absolute; left: 0; right: 0; bottom: 12px; height: 3px; background: repeating-linear-gradient(90deg, #cbd8e6 0 18px, transparent 18px 30px); }
-        .qz .empty { position: absolute; left: 0; right: 0; top: 70px; text-align: center; font-size: 28px; color: #94a3b8; font-weight: 600; }
-        .more { position: absolute; right: 18px; top: 12px; font-size: 24px; font-weight: 700; color: var(--c); background: #fff; border-radius: 30px; padding: 6px 16px; border: 2px solid var(--soft); }
-        .pill { width: 912px; height: 74px; background: var(--c); color: #fff; border-radius: 40px; padding: 0 28px; font-size: 26px; font-weight: 600; display: flex; align-items: center; gap: 18px; box-shadow: 0 4px 12px rgba(0,0,0,.14); }
+        /* UP NEXT: as many rows as there are open counters */
+        .up { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+        .u { background: #fff; border-radius: 14px; padding: 0 22px; display: flex; align-items: center; gap: 22px; box-shadow: 0 2px 6px rgba(15,23,42,.14); flex: 1; max-height: 190px; min-height: 0; }
+        .u:first-child { outline: 5px solid var(--c2); }
+        .u .n { font-size: 96px; font-weight: 900; color: var(--c); min-width: 200px; line-height: 1; font-variant-numeric: tabular-nums; }
+        .u .m { font-size: 58px; font-weight: 700; flex: 1; line-height: 1.05; min-width: 0; word-break: break-word; }
+        .u.empty { justify-content: center; font-size: 46px; font-weight: 600; color: #94a3b8; }
+        .badge { background: var(--c2); color: #fff; font-weight: 800; font-size: 24px; padding: 8px 16px; border-radius: 30px; letter-spacing: 2px; flex: none; }
+        .badge.urgent { background: #f59e0b; }
 
-        /* people */
-        #stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; z-index: 10; }
-        .fig { position: absolute; left: 0; top: 0; width: 64px; height: 128px; will-change: transform; }
-        .fig .flip { position: absolute; inset: 0; transition: transform .2s; }
-        .fig svg { width: 64px; height: 128px; overflow: visible; display: block; }
-        .fig .shadow { position: absolute; left: 8px; bottom: -4px; width: 48px; height: 10px; border-radius: 50%; background: rgba(15,23,42,.14); }
-        .tag { position: absolute; left: 50%; top: -36px; transform: translateX(-50%); white-space: nowrap; background: var(--c2, #2563eb); color: #fff; font-weight: 800; font-size: 24px; border-radius: 10px; padding: 1px 12px; font-variant-numeric: tabular-nums; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
-        .tag.pri { box-shadow: 0 0 0 3px #f59e0b; }
-        .tag.next:after { content: "UP NEXT"; position: absolute; left: 50%; transform: translateX(-50%); top: -17px; font-size: 12px; letter-spacing: 1.5px; color: #fff; background: #f59e0b; border-radius: 6px; padding: 0 6px; }
-        .nm { position: absolute; left: 50%; top: 136px; transform: translateX(-50%); font-size: 18px; font-weight: 600; color: #475569; white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
-        .fig.hidetag .tag, .fig.hidetag .nm { display: none; }
+        /* WHOLE QUEUE */
+        .queue { flex: none; height: 340px; background: #fff; border-radius: 16px; padding: 8px 22px 6px; display: flex; flex-direction: column; box-shadow: 0 2px 6px rgba(15,23,42,.14); }
+        .qh { font-size: 34px; font-weight: 800; color: var(--c); letter-spacing: 2px; display: flex; align-items: center; gap: 24px; flex: none; }
+        .qh .sit { font-size: 28px; font-weight: 600; letter-spacing: 0; color: #33507f; margin-left: auto; text-align: right; }
+        .qh .cnt2 { background: var(--pale); padding: 2px 16px; border-radius: 30px; white-space: nowrap; }
+        .qrow { flex: 1; display: flex; gap: 14px; align-items: flex-end; justify-content: flex-start; min-height: 0; border-bottom: 4px dashed var(--soft); padding-bottom: 4px; position: relative; }
+        .qrow .none { position: absolute; left: 0; right: 0; top: 40%; text-align: center; font-size: 40px; font-weight: 600; color: #94a3b8; }
+        .qi { display: flex; flex-direction: column; align-items: center; flex: 1; max-width: 280px; min-width: 0; height: 100%; justify-content: flex-end; animation: slidein .6s ease-out; }
+        .qi.leaving { animation: fadeout .35s ease-in forwards; }
+        @keyframes slidein { from { opacity: 0; transform: translateX(70px); } to { opacity: 1; transform: none; } }
+        @keyframes fadeout { to { opacity: 0; transform: translateY(14px); } }
+        .qi .nb { background: var(--c2); color: #fff; font-size: 42px; font-weight: 800; border-radius: 12px; padding: 0 18px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        .qi.nx .nb { background: #f59e0b; }
+        .qi .tag { font-size: 18px; font-weight: 800; color: #b45309; letter-spacing: 1px; height: 22px; line-height: 22px; }
+        .qi .pf { height: 108px; margin-top: 2px; animation: breathe 3.2s ease-in-out infinite; animation-delay: var(--d, 0s); }
+        .qi .pf svg { height: 100%; width: auto; display: block; }
+        .qi .qn { font-size: 34px; font-weight: 700; margin-top: 2px; line-height: 1.05; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; min-height: 2.1em; word-break: break-word; }
+        .qi.more { justify-content: center; max-width: 220px; }
+        .qi.more .nb { background: var(--pale); color: var(--c); font-size: 40px; }
+        @keyframes breathe { 50% { transform: translateY(-3px); } }
         .fig .lg { transform-box: fill-box; transform-origin: 50% 0; }
-        .fig .ar { transform-box: fill-box; transform-origin: 50% 8%; }
-        .fig.walk .legL { animation: swA .5s ease-in-out infinite alternate; }
-        .fig.walk .legR { animation: swB .5s ease-in-out infinite alternate; }
-        .fig.walk .armL { animation: swB .5s ease-in-out infinite alternate; }
-        .fig.walk .armR { animation: swA .5s ease-in-out infinite alternate; }
-        .fig.walk .flip { animation: bob .25s ease-in-out infinite alternate; }
-        @keyframes swA { from { transform: rotate(-26deg); } to { transform: rotate(26deg); } }
-        @keyframes swB { from { transform: rotate(26deg); } to { transform: rotate(-26deg); } }
-        @keyframes bob { from { margin-top: 0; } to { margin-top: -4px; } }
-        .fig.idle .flip { animation: breathe 3.2s ease-in-out infinite; animation-delay: var(--d, 0s); }
-        @keyframes breathe { 50% { margin-top: -2px; } }
-        .fig.serve .armR { animation: give 2.4s ease-in-out infinite; }
-        @keyframes give { 0%, 100% { transform: rotate(0); } 30%, 60% { transform: rotate(-70deg); } }
-        .clerk .armL { animation: type .5s ease-in-out infinite alternate; }
-        .clerk .armR { animation: type .5s ease-in-out infinite alternate-reverse; }
-        .clerk .ar { transform-box: fill-box; transform-origin: 50% 8%; }
-        @keyframes type { from { transform: rotate(-10deg); } to { transform: rotate(14deg); } }
-        .clerk .hd { animation: nod 3s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
-        @keyframes nod { 50% { transform: rotate(4deg); } }
+        .hd { animation: nod 3.5s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
+        @keyframes nod { 50% { transform: rotate(3deg); } }
 
-        /* ROOM MODE side panel (only used when the page is opened with ?room=billing or ?room=dispensing) */
-        .rp-head { position: absolute; left: 0; top: 0; width: 904px; height: 100px; border-radius: 12px; background: var(--c); color: #fff; text-align: center; padding-top: 10px; box-shadow: 0 3px 10px rgba(15,23,42,.12); }
-        .rp-head h2 { font-size: 54px; line-height: 1; font-weight: 800; letter-spacing: 2px; }
-        .rp-head p { font-size: 24px; margin-top: 4px; font-weight: 600; opacity: .95; }
-        .rp-list { position: absolute; left: 0; top: 114px; width: 904px; }
-        .rp-row { display: flex; align-items: center; gap: 22px; height: 68px; margin-bottom: 8px; padding: 0 24px; background: #fff; border: 3px solid var(--soft); border-radius: 12px; }
-        .rp-row .t { width: 150px; font-size: 44px; font-weight: 800; color: var(--c); font-variant-numeric: tabular-nums; }
-        .rp-row .n { flex: 1; font-size: 34px; font-weight: 600; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .rp-row .u { font-size: 18px; font-weight: 800; letter-spacing: 1.5px; color: #fff; background: #f59e0b; border-radius: 20px; padding: 4px 14px; }
-        .rp-row.first { background: var(--soft); border-color: var(--c2); }
-        .rp-row.first .u.nx { background: var(--c2); }
-        .rp-row.rp-more { justify-content: center; font-size: 28px; font-weight: 700; color: var(--c); background: transparent; border-style: dashed; }
-        .rp-empty { text-align: center; font-size: 34px; font-weight: 600; color: #94a3b8; padding-top: 140px; }
-        .rp-note { position: absolute; left: 0; bottom: 0; width: 904px; height: 186px; border-radius: 12px; background: var(--soft); border: 3px solid var(--c2); padding: 16px 26px; font-size: 27px; line-height: 1.3; color: #0f172a; }
-        .rp-note b { display: block; font-size: 24px; letter-spacing: 1.5px; color: var(--c); margin-bottom: 6px; }
-
+        /* BOTH ROOMS ON ONE SCREEN (compact): each room gets half the width */
+        .room.compact .main { grid-template-columns: 1fr; grid-template-rows: 1.1fr .9fr; gap: 12px; }
+        .room.compact .panel-h { padding: 6px 18px; } .room.compact .panel-h .t { font-size: 36px; } .room.compact .panel-h .s { font-size: 22px; }
+        .room.compact .desk { height: 68px; border-bottom-width: 8px; } .room.compact .desk svg { height: 68px; }
+        .room.compact .c .h { padding: 5px 14px; } .room.compact .c .h .n { width: 34px; height: 34px; font-size: 21px; } .room.compact .cb { padding: 8px 6px 6px; }
+        .room.compact .counters.n1 .h { font-size: 30px; } .room.compact .counters.n1 .lab { font-size: 20px; } .room.compact .counters.n1 .num { font-size: 74px; } .room.compact .counters.n1 .nm { font-size: 36px; } .room.compact .counters.n1 .free { font-size: 40px; } .room.compact .counters.n1 .pt { height: 120px; }
+        .room.compact .counters.n2 .h { font-size: 26px; } .room.compact .counters.n2 .lab { font-size: 17px; } .room.compact .counters.n2 .num { font-size: 60px; } .room.compact .counters.n2 .nm { font-size: 27px; } .room.compact .counters.n2 .free { font-size: 30px; } .room.compact .counters.n2 .pt { height: 100px; }
+        .room.compact .counters.n3 .h { font-size: 22px; } .room.compact .counters.n3 .lab { font-size: 14px; } .room.compact .counters.n3 .num { font-size: 52px; } .room.compact .counters.n3 .nm { font-size: 22px; } .room.compact .counters.n3 .free { font-size: 24px; } .room.compact .counters.n3 .pt { display: none; }
+        .room.compact .u .n { font-size: 56px; min-width: 120px; } .room.compact .u .m { font-size: 36px; } .room.compact .badge { font-size: 16px; padding: 5px 10px; }
+        .room.compact .queue { height: 300px; } .room.compact .qh { font-size: 26px; gap: 14px; } .room.compact .qh .sit { display: none; }
+        .room.compact .qi .nb { font-size: 30px; padding: 0 10px; } .room.compact .qi .qn { font-size: 24px; } .room.compact .qi .pf { height: 92px; }
         #roomPicker { position: fixed; inset: 0; z-index: 1000; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; background: linear-gradient(180deg, #e9f1f8 0%, #f5f9fc 100%); font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; color: #0f172a; text-align: center; padding: 3vh 4vw; }
         #roomPicker h1 { font-size: 5vh; font-weight: 800; color: #0f3d7a; }
         #roomPicker p.sub { font-size: 2.6vh; color: #475569; margin-top: 1vh; }
@@ -225,7 +206,7 @@
     </div>
 
     <div id="tv">
-        <div class="abs top">
+        <div class="top">
             <div class="brand"><i class="fa-solid fa-globe"></i> Griffins Medicals Limited</div>
             <div class="top-right">
                 <button id="voiceToggleBtn" title="Turn voice announcements on/off">
@@ -235,7 +216,6 @@
             </div>
         </div>
         <div id="root"></div>
-        <div id="stage"></div>
     </div>
     <script>
     (function initTvDisplay() {
@@ -673,19 +653,20 @@
                 });
             } catch (e) { /* ignore */ }
         }
-
         // ============================================
-        // 🔥 CHANGED: ANIMATED BOARD (people in the queue / at the counters)
+        // 🔥 NEW LAYOUT: full-width screen, only the OPEN counters are drawn
         // ============================================
-        // Replaces the old "Counter | Patient" tables and the waiting list.
-        // Each ticket that is waiting or being served is drawn as a small
-        // person: waiting patients stand in the waiting area with their
-        // token above them; when a counter calls someone, that person walks
-        // to the counter; when billing is finished they walk along the
-        // corridor to the dispensing queue; when dispensing is finished they
-        // walk off the screen. Everything is driven ONLY by the rows in
-        // queue_tickets (same query, same 5s poll + realtime as before) --
-        // nothing is stored, and the voice/chime logic below is unchanged.
+        // Billing room / Dispensing room (or both side by side when the TV is
+        // set to "both"). Per room:
+        //   * the counters that are OPEN right now (1, 2 or 3) -- a counter is
+        //     open while a staff member is logged in at it (heartbeat in the
+        //     table queue_counter_presence, written by Shared-queue-bar.js), or
+        //     while it is serving somebody;
+        //   * UP NEXT -- as many patients as there are open counters;
+        //   * WHOLE QUEUE along the bottom, with full names.
+        // Everything is driven by the same queue_tickets rows, the same 5s poll
+        // and the same realtime subscription as before. Voice and chime are
+        // unchanged.
         //
         // Counter names in the database: billing = 'Counter 1/2/3',
         // dispensing = 'Dispensing 1/2/3'. The old single dispensing counter
@@ -700,10 +681,7 @@
             return name;
         }
 
-        // Board geometry (fixed 1920x1080 board, scaled to the screen)
-        const CARD_Y = 120, CARD_H = 396, LANE_Y = 736, QUEUE_FEET_Y = 912, MAX_SLOTS = 7;
         const rootEl = document.getElementById('root');
-        const stageEl = document.getElementById('stage');
         const tvEl = document.getElementById('tv');
 
         // 🔥 ADDED: TWO-ROOM MODE. The pharmacy has one room for Billing and a
@@ -775,232 +753,167 @@
                 <path d="M25.5 28 Q30 32 34.5 28" stroke="#7c2d12" stroke-width="1.6" fill="none" stroke-linecap="round"/></g></svg>`;
         }
 
-        // ---------- movement ----------
-        function place(f, x, y) {
-            f.x = x; f.y = y;
-            f.el.style.transition = 'opacity .5s';
-            f.el.style.transform = `translate(${x - 32}px,${y - 128}px)`;
-        }
-        function move(f, x, y, speed) {
-            speed = speed || 170;
-            const dx = x - f.x, dy = y - f.y, d = Math.hypot(dx, dy);
-            if (d < 2) return Promise.resolve();
-            const dur = Math.max(250, d / speed * 1000), id = (f.mid = (f.mid || 0) + 1);
-            f.el.classList.remove('idle'); f.el.classList.add('walk');
-            if (Math.abs(dx) > 6) f.flip.style.transform = `scaleX(${dx < 0 ? -1 : 1})`;
-            f.el.style.transition = `transform ${dur}ms linear, opacity .5s`;
-            f.el.style.transform = `translate(${x - 32}px,${y - 128}px)`;
-            f.x = x; f.y = y;
-            return sleep(dur).then(() => { if (f.mid === id) { f.el.classList.remove('walk'); f.flip.style.transform = ''; f.el.classList.add('idle'); } });
-        }
-        // Walk through waypoints; a newer route for the same person cancels this one.
-        async function route(f, pts, speed) {
-            const id = (f.rid = (f.rid || 0) + 1);
-            for (const p of pts) {
-                if (f.rid !== id) return false;
-                await move(f, p[0], p[1], speed);
-            }
-            return f.rid === id;
+        // ---------- the clerk sitting at an open counter ----------
+        function staffSvg(i, stage) {
+            const skin = SKIN[(i * 2 + (stage === 'billing' ? 1 : 3)) % SKIN.length];
+            const coat = stage === 'billing' ? ['#1d4ed8', '#0f766e', '#7c3aed'][i % 3] : ['#0f766e', '#1d4ed8', '#7c3aed'][i % 3];
+            const hair = HAIR[(i + 1) % HAIR.length];
+            return `<svg viewBox="0 0 220 128"><rect x="20" y="52" width="58" height="40" rx="4" fill="#12274d"/><rect x="25" y="57" width="48" height="30" fill="#38bdf8"/><rect x="45" y="92" width="8" height="22" fill="#12274d"/><rect x="34" y="112" width="30" height="6" fill="#12274d"/>
+                <rect x="110" y="62" width="62" height="70" rx="20" fill="${coat}"/><circle cx="141" cy="40" r="22" fill="${skin}"/><path d="M119 38 Q120 14 141 14 Q164 14 163 38 Q152 26 141 26 Q130 26 119 38Z" fill="${hair}"/></svg>`;
         }
 
-        // ---------- the two sides of the board ----------
-        const clerkCoat = { billing: '#1e3a8a', dispensing: '#f8fafc' };
-        const sides = {};
-        [
-            { key: 'billing', title: 'BILLING', plate: 'Billing', x0: 36, cls: 'b' },
-            { key: 'dispensing', title: 'DISPENSING', plate: 'Dispensing', x0: (ROOM_MODE === 'dispensing' ? 36 : 972), cls: 'g' }
-        ].forEach(cfg => {
-            const wrap = el(`<div class="abs ${cfg.cls}" style="left:${cfg.x0}px;top:90px;width:912px;height:900px"></div>`);
-            rootEl.appendChild(wrap);
-            if (ROOM_MODE && cfg.key !== ROOM_MODE) wrap.style.display = 'none'; // the other room is not shown on this TV
-            const add = (html, y) => { const e = el(html); e.style.top = y + 'px'; e.style.left = '0'; wrap.appendChild(e); return e; };
-            const banner = add(`<div class="abs banner"><h1>${cfg.title}</h1><p>(3 Counters)</p><div class="bl"><span class="n">0</span><span class="t">waiting</span></div><div class="br"><span class="nx"><span>UP NEXT</span><b>&mdash;</b></span></div></div>`, 0);
-            const cards = [];
-            for (let i = 0; i < 3; i++) {
-                const clerk = svgPerson({ skin: SKIN[(i * 2 + (cfg.key === 'billing' ? 1 : 3)) % SKIN.length], hair: HAIR[(i + 1) % HAIR.length], shirt: clerkCoat[cfg.key], pants: '#334155', female: i !== 1 });
-                const c = el(`<div class="cc idle" style="left:${i * 312}px;top:${CARD_Y}px">
-                    <div class="plate"><span class="circle">${i + 1}</span>${cfg.plate}</div>
-                    <div class="art"><div class="clerk">${clerk}</div><div class="monitor"><i></i></div><div class="desk"></div></div>
-                    <div class="zone"><div class="info"><div class="lab"></div><div class="tok">&mdash;</div><div class="pn">Free &ndash; waiting for next patient</div></div></div></div>`);
-                wrap.appendChild(c); cards.push(c);
-            }
-            const qz = add(`<div class="abs qz"><div class="floor"></div><div class="empty">No one waiting</div><div class="more" style="display:none"></div></div>`, 650);
-            add(`<div class="abs pill"><svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="16" cy="8" r="4"/><path d="M14 14l2 10h10l4 8M16 24l-4 8M22 17h5"/></svg>Please sit in the ${cfg.key} queue until your number is called.</div>`, 852);
-            sides[cfg.key] = { cfg, banner, cards, qz, cardTicket: [null, null, null] };
+        // ---------- build the room(s) ----------
+        const STAGES = ROOM_MODE ? [ROOM_MODE] : ['billing', 'dispensing'];
+        const COMPACT = !ROOM_MODE;               // both rooms on one screen -> a smaller version of each
+        const AREA = { billing: { title: 'BILLING', plate: 'Billing' }, dispensing: { title: 'DISPENSING', plate: 'Dispensing' } };
+        const MAXQ = COMPACT ? 4 : 8;             // people drawn in the bottom queue before "+N more"
+        const CALLED_MS = 15000;                  // how long a newly called counter stays highlighted
+        const rooms = {};
+        STAGES.forEach(stage => {
+            const a = AREA[stage];
+            const room = el(`<section class="room ${stage === 'billing' ? 'b' : 'g'}${COMPACT ? ' compact' : ''}">
+                <div class="main">
+                    <div class="left"><div class="panel-h"><div class="t">${a.title}</div><div class="s cnt"></div></div><div class="counters"></div></div>
+                    <div class="right"><div class="panel-h"><div class="t">UP NEXT</div><div class="s">Waiting for ${a.plate}</div></div><div class="up"></div></div>
+                </div>
+                <div class="queue"><div class="qh"><span>WHOLE QUEUE</span><span class="cnt2"></span><span class="sit">Please sit in the ${a.plate.toLowerCase()} queue until your number is called.</span></div>
+                    <div class="qrow"><div class="none">No one waiting</div></div></div>
+            </section>`);
+            rootEl.appendChild(room);
+            rooms[stage] = {
+                stage, room,
+                cntEl: room.querySelector('.cnt'), cnt2El: room.querySelector('.cnt2'),
+                countersEl: room.querySelector('.counters'), upEl: room.querySelector('.up'), qrowEl: room.querySelector('.qrow'),
+                noneEl: room.querySelector('.none'), moreEl: null,
+                cardTicket: [null, null, null], calledAt: [0, 0, 0], sig: '', upSig: '', qEls: new Map()
+            };
         });
 
-        // ---------- ROOM MODE: "up next" list + patient reminder on the right-hand half ----------
-        let roomPanel = null;
-        if (ROOM_MODE) {
-            const isB = ROOM_MODE === 'billing';
-            const note = isB
-                ? '<b>PLEASE HAVE READY</b>Your NHIMA card and prescription. Patient: place your fingerprint. Collecting for the patient: bring the Referral Form and Bypass Form. No payment and no receipt.'
-                : '<b>PLEASE WAIT FOR YOUR TOKEN</b>Your medicines will be checked and labelled, and the pharmacist will explain how to take them. Ask any questions before you leave.';
-            roomPanel = el('<div class="abs ' + (isB ? 'b' : 'g') + '" style="left:980px;top:90px;width:904px;height:900px"><div class="rp-head"><h2>UP NEXT</h2><p>Waiting for ' + (isB ? 'Billing' : 'Dispensing') + '</p></div><div class="rp-list"></div><div class="rp-note">' + note + '</div></div>');
-            rootEl.appendChild(roomPanel);
-        }
-        function paintRoomPanel(waitingRows) {
-            if (!roomPanel) return;
-            const list = roomPanel.querySelector('.rp-list');
-            const SHOW = 7;
-            if (!waitingRows.length) { list.innerHTML = '<div class="rp-empty">No one waiting</div>'; return; }
-            const rows = waitingRows.slice(0, waitingRows.length > SHOW ? SHOW - 1 : SHOW);
-            let html = rows.map((t, i) =>
-                '<div class="rp-row' + (i === 0 ? ' first' : '') + '"><span class="t">#' + esc(t.token_number) + '</span><span class="n">' + esc((t.patient_name || '').split(' ')[0]) + '</span>' +
-                (t.priority ? '<span class="u">URGENT</span>' : '') + (i === 0 ? '<span class="u nx">UP NEXT</span>' : '') + '</div>').join('');
-            if (waitingRows.length > SHOW) html += '<div class="rp-row rp-more">+ ' + (waitingRows.length - (SHOW - 1)) + ' more waiting</div>';
-            list.innerHTML = html;
-        }
-
-        function slotPos(stage, k) { return { x: sides[stage].cfg.x0 + 80 + Math.min(k, MAX_SLOTS - 1) * 118, y: QUEUE_FEET_Y }; }
-        function spotPos(stage, i) { return { x: sides[stage].cfg.x0 + i * 312 + 62, y: 90 + CARD_Y + CARD_H - 28 }; }
-
-        function setCard(stage, i, state, t) {
-            const c = sides[stage].cards[i];
-            c.classList.remove('idle', 'called', 'serving'); c.classList.add(state);
-            c.querySelector('.lab').textContent = state === 'called' ? 'Please proceed' : state === 'serving' ? 'Now serving' : '';
-            c.querySelector('.tok').innerHTML = t ? '#' + esc(t.token_number) : '&mdash;';
-            c.querySelector('.pn').textContent = t ? (t.patient_name || '') : 'Free – waiting for next patient';
-        }
-
-        // ---------- people on the board, keyed by ticket id ----------
-        const figs = new Map();
-        function makeFig(t, stage) {
-            const e = el(`<div class="fig ${stage === 'billing' ? 'b' : 'g'} idle" style="--d:${(seeded(t.id * 7 + 1)() * 3).toFixed(1)}s"><div class="flip">${svgPerson(lookFor(Number(t.id) || Number(t.token_number) || 1))}</div><div class="shadow"></div><div class="tag"></div><div class="nm"></div></div>`);
-            stageEl.appendChild(e);
-            return { el: e, flip: e.querySelector('.flip'), tag: e.querySelector('.tag'), nm: e.querySelector('.nm'), x: 0, y: 0, state: null, id: t.id };
-        }
-        function styleFig(f, t, stage, kind, idx) {
-            f.el.classList.toggle('b', stage === 'billing');
-            f.el.classList.toggle('g', stage !== 'billing');
-            f.el.classList.toggle('serve', kind === 'serve');
-            f.el.classList.toggle('hidetag', kind === 'serve');
-            f.tag.textContent = '#' + t.token_number;
-            f.tag.classList.toggle('pri', !!t.priority);
-            f.tag.classList.toggle('next', kind === 'wait' && idx === 0);
-            f.nm.textContent = (t.patient_name || '').split(' ')[0];
-            const hidden = kind === 'wait' && idx >= MAX_SLOTS;
-            f.el.style.opacity = hidden ? 0 : 1;
-        }
-        function exitFig(f, prev) {
-            // Leaves along the corridor: finished dispensing -> right edge; anything else drops out toward its own side
-            f.el.classList.remove('serve'); f.el.classList.add('hidetag');
-            const toRight = !prev || prev.stage === 'dispensing' || ROOM_MODE === 'billing';
-            const endX = toRight ? 2000 : -100;
-            route(f, [[f.x, LANE_Y], [endX, LANE_Y]], 170).then(ok => { if (ok) f.el.remove(); });
-            // safety net: never leave an orphan on screen
-            setTimeout(() => { if (f.el.parentNode && f.dead) f.el.remove(); }, 20000);
-            f.dead = true;
-        }
-
+        let presence = null;          // Set of counter names that are open, or null if that table isn't available
         let firstPaint = true;
         let lastServingByCounter = {};
+        let lastData = null;
 
-        function paintStageHeader(stage, waitingRows) {
-            const s = sides[stage];
-            s.banner.querySelector('.bl .n').textContent = waitingRows.length;
-            s.banner.querySelector('.br .nx b').innerHTML = waitingRows.length ? '#' + esc(waitingRows[0].token_number) : '&mdash;';
-            s.qz.querySelector('.empty').style.display = waitingRows.length ? 'none' : '';
-            const more = s.qz.querySelector('.more');
-            more.style.display = waitingRows.length > MAX_SLOTS ? '' : 'none';
-            more.textContent = '+ ' + (waitingRows.length - MAX_SLOTS) + ' more';
+        function renderRoom(stage, serving, waiting, changedCounters) {
+            const R = rooms[stage];
+            const names = COUNTERS[stage];
+            const field = stage === 'billing' ? 'billing_counter' : 'dispensing_counter';
+
+            // which counter card is each serving ticket on?
+            const taken = new Set();
+            const placed = [];
+            serving.forEach(t => {
+                let i = names.indexOf(normCounter(stage, t[field]));
+                if (i < 0 || taken.has(i)) i = -1;
+                placed.push({ t, i });
+                if (i >= 0) taken.add(i);
+            });
+            // a serving ticket whose counter name isn't one of ours still gets shown, at the first free card
+            placed.forEach(p => { if (p.i < 0) { for (let k = 0; k < names.length; k++) if (!taken.has(k)) { p.i = k; taken.add(k); break; } } });
+
+            // announcements + "just called" highlight (same rules as before)
+            names.forEach((counterName, i) => {
+                const p = placed.find(x => x.i === i);
+                const ticket = p ? p.t : null;
+                const key = stage + ':' + counterName;
+                if (ticket) {
+                    if ((key in lastServingByCounter) && lastServingByCounter[key] !== ticket.id) {
+                        changedCounters.push({ counterName, ticket });
+                    }
+                    lastServingByCounter[key] = ticket.id;
+                    if (R.cardTicket[i] !== ticket.id) {
+                        R.cardTicket[i] = ticket.id;
+                        R.calledAt[i] = firstPaint ? 0 : Date.now();   // page load: already serving; new call: highlight for a while
+                    }
+                } else {
+                    // a counter that is idle when the page loads has never been "seen" serving anyone, so the first
+                    // patient called there afterwards must still be announced
+                    if (firstPaint && !(key in lastServingByCounter)) lastServingByCounter[key] = null;
+                    R.cardTicket[i] = null;
+                }
+            });
+
+            // which counters are OPEN: logged-in counters + any counter that is serving somebody (never fewer than 1)
+            const openSet = new Set(placed.filter(p => p.i >= 0).map(p => p.i));
+            if (presence) names.forEach((n, i) => { if (presence.has(n)) openSet.add(i); });
+            if (!openSet.size) openSet.add(0);
+            const open = Array.from(openSet).sort((x, y) => x - y);
+
+            R.cntEl.textContent = open.length + (open.length > 1 ? ' Counters open' : ' Counter open');
+            R.cnt2El.textContent = waiting.length + ' waiting';
+
+            // ---- counters ----
+            const cards = open.map(i => {
+                const p = placed.find(x => x.i === i);
+                const t = p ? p.t : null;
+                const state = t ? ((Date.now() - R.calledAt[i] < CALLED_MS) ? 'called' : 'serving') : 'idle';
+                return { i, t, state };
+            });
+            const sig = cards.map(c => [c.i, c.t ? c.t.id : '', c.t ? c.t.patient_name : '', c.state].join('|')).join('~');
+            if (sig !== R.sig) {
+                R.sig = sig;
+                R.countersEl.className = 'counters n' + open.length;
+                R.countersEl.innerHTML = cards.map(c => {
+                    const t = c.t;
+                    const body = t
+                        ? `<div class="pt fig">${svgPerson(lookFor(Number(t.id) || Number(t.token_number) || 1))}</div>
+                           <div class="info"><div class="lab">${c.state === 'called' ? 'PLEASE PROCEED' : 'NOW SERVING'}</div><div class="num">#${esc(t.token_number)}</div><div class="nm">${esc(t.patient_name || '')}</div></div>`
+                        : `<div class="free">Free &ndash;<br>waiting for<br>next patient</div>`;
+                    return `<div class="c ${c.state === 'idle' ? '' : c.state}"><div class="h"><span class="n">${c.i + 1}</span>${AREA[stage].plate}</div><div class="desk">${staffSvg(c.i, stage)}</div><div class="cb">${body}</div></div>`;
+                }).join('');
+            }
+
+            // ---- UP NEXT: as many as there are open counters ----
+            const upRows = waiting.slice(0, open.length);
+            const upSig = open.length + '#' + upRows.map(t => [t.id, t.patient_name, t.priority ? 1 : 0].join('|')).join('~');
+            if (upSig !== R.upSig) {
+                R.upSig = upSig;
+                R.upEl.innerHTML = upRows.length
+                    ? upRows.map((t, k) => `<div class="u"><div class="n">#${esc(t.token_number)}</div><div class="m">${esc(t.patient_name || '')}</div>${k === 0 ? '<span class="badge">UP NEXT</span>' : ''}${t.priority ? '<span class="badge urgent">URGENT</span>' : ''}</div>`).join('')
+                    : '<div class="u empty">No one waiting</div>';
+            }
+
+            // ---- WHOLE QUEUE (bottom): everyone waiting, full names ----
+            const over = waiting.length > MAXQ;
+            const vis = over ? waiting.slice(0, MAXQ - 1) : waiting;
+            const want = new Set(vis.map(t => String(t.id)));
+            R.qEls.forEach((node, id) => {
+                if (!want.has(id)) { R.qEls.delete(id); node.classList.add('leaving'); setTimeout(() => node.remove(), 380); }
+            });
+            vis.forEach((t, idx) => {
+                const id = String(t.id);
+                let node = R.qEls.get(id);
+                if (!node) {
+                    node = el(`<div class="qi" data-id="${esc(id)}"><div class="tag"></div><div class="nb"></div><div class="pf fig" style="--d:${(seeded((Number(t.id) || 1) * 7 + 1)() * 3).toFixed(1)}s"></div><div class="qn"></div></div>`);
+                    node.querySelector('.pf').innerHTML = svgPerson(lookFor(Number(t.id) || Number(t.token_number) || 1));
+                    if (firstPaint) node.style.animation = 'none';
+                    R.qEls.set(id, node);
+                    R.qrowEl.appendChild(node);
+                }
+                node.classList.toggle('nx', idx < open.length);
+                node.querySelector('.tag').textContent = idx === 0 ? 'UP NEXT' : (t.priority ? 'URGENT' : '');
+                node.querySelector('.nb').textContent = '#' + t.token_number;
+                node.querySelector('.qn').textContent = t.patient_name || '';
+            });
+            // keep the people in queue order, only touching the DOM when the order really changed
+            const nodes = Array.from(R.qrowEl.children).filter(c => c.dataset && c.dataset.id && !c.classList.contains('leaving'));
+            if (nodes.map(n => n.dataset.id).join(',') !== vis.map(t => String(t.id)).join(',')) {
+                vis.forEach(t => R.qrowEl.appendChild(R.qEls.get(String(t.id))));
+            }
+            if (over) {
+                if (!R.moreEl) { R.moreEl = el('<div class="qi more"><div class="nb"></div><div class="qn">more waiting</div></div>'); }
+                R.moreEl.querySelector('.nb').textContent = '+' + (waiting.length - vis.length);
+                if (R.moreEl.parentNode !== R.qrowEl || R.qrowEl.lastElementChild !== R.moreEl) R.qrowEl.appendChild(R.moreEl);
+            } else if (R.moreEl && R.moreEl.parentNode) {
+                R.moreEl.remove();
+            }
+            R.noneEl.style.display = waiting.length ? 'none' : '';
         }
 
         function renderBoard(billingServing, billingWaiting, dispensingServing, dispensingWaiting) {
             const changedCounters = [];
-            const desired = new Map(); // ticket id -> { t, stage, kind, idx }
-
-            [['billing', billingServing, billingWaiting], ['dispensing', dispensingServing, dispensingWaiting]].forEach(([stage, serving, waiting]) => {
-                const field = stage === 'billing' ? 'billing_counter' : 'dispensing_counter';
-                const names = COUNTERS[stage];
-                const taken = new Set();
-                const placed = [];
-                serving.forEach(t => {
-                    let i = names.indexOf(normCounter(stage, t[field]));
-                    if (i < 0 || taken.has(i)) i = -1;
-                    placed.push({ t, i });
-                    if (i >= 0) taken.add(i);
-                });
-                // a serving ticket whose counter name isn't one of ours still gets shown, at the first free card
-                placed.forEach(p => { if (p.i < 0) { for (let k = 0; k < names.length; k++) if (!taken.has(k)) { p.i = k; taken.add(k); break; } } });
-                placed.forEach(p => { if (p.i >= 0) desired.set(p.t.id, { t: p.t, stage, kind: 'serve', idx: p.i }); });
-                waiting.forEach((t, k) => desired.set(t.id, { t, stage, kind: 'wait', idx: k }));
-                paintStageHeader(stage, waiting);
-
-                // counter cards + announcements
-                names.forEach((counterName, i) => {
-                    const p = placed.find(x => x.i === i);
-                    const ticket = p ? p.t : null;
-                    const side = sides[stage];
-                    const key = stage + ':' + counterName;
-                    if (ticket) {
-                        if ((key in lastServingByCounter) && lastServingByCounter[key] !== ticket.id) {
-                            changedCounters.push({ counterName, ticket });
-                        }
-                        lastServingByCounter[key] = ticket.id;
-                        if (side.cardTicket[i] !== ticket.id) {
-                            side.cardTicket[i] = ticket.id;
-                            // first paint / page load: show as already serving; a new call: highlight until they arrive
-                            setCard(stage, i, firstPaint ? 'serving' : 'called', ticket);
-                        } else {
-                            const c = side.cards[i];
-                            c.querySelector('.pn').textContent = ticket.patient_name || '';
-                        }
-                    } else {
-                        // 🔥 FIX: a counter that is idle when the page loads has never been "seen" serving anyone, so the
-                        // FIRST patient called there after that was treated like page-load state and never announced.
-                        // Marking it as seen (with no ticket) on the first paint means that first call IS announced.
-                        if (firstPaint && !(key in lastServingByCounter)) lastServingByCounter[key] = null;
-                        if (side.cardTicket[i] !== null) {
-                            side.cardTicket[i] = null;
-                            setCard(stage, i, 'idle', null);
-                        }
-                    }
-                    // (no `delete lastServingByCounter[key]` on idle -- see the earlier FIX note: the next call after an idle gap must still be announced)
-                });
-            });
-
-            // people who are no longer waiting/being served leave the screen
-            figs.forEach((f, id) => { if (!desired.has(id)) { figs.delete(id); exitFig(f, f.state); } });
-
-            // everyone else: create / move
-            desired.forEach((d, id) => {
-                let f = figs.get(id);
-                const target = d.kind === 'serve' ? spotPos(d.stage, d.idx) : slotPos(d.stage, d.idx);
-                const prev = f ? f.state : null;
-                const isNew = !f;
-                if (isNew) { f = makeFig(d.t, d.stage); figs.set(id, f); }
-                styleFig(f, d.t, d.stage, d.kind, d.idx);
-                f.state = { stage: d.stage, kind: d.kind, idx: d.idx };
-
-                if (isNew) {
-                    if (firstPaint) { place(f, target.x, target.y); }
-                    else if (d.kind === 'wait' && d.stage === 'billing') {
-                        // new patient walks in from the door and joins the end of the queue
-                        place(f, target.x + 40, target.y + 60); f.el.style.opacity = 0;
-                        setTimeout(() => { styleFig(f, d.t, d.stage, d.kind, d.idx); route(f, [[target.x, target.y]], 130); }, 30);
-                    } else if (d.kind === 'wait') {
-                        place(f, target.x, LANE_Y); f.el.style.opacity = 0;
-                        setTimeout(() => { styleFig(f, d.t, d.stage, d.kind, d.idx); route(f, [[target.x, target.y]], 140); }, 30);
-                    } else {
-                        // called while this screen wasn't watching their queue: start from the front of the queue
-                        const s0 = slotPos(d.stage, 0); place(f, s0.x, s0.y);
-                        setTimeout(() => walkToCounter(f, d, target), 30);
-                    }
-                    return;
-                }
-
-                const moved = Math.abs(f.x - target.x) > 1 || Math.abs(f.y - target.y) > 1;
-                if (!moved) return;
-                if (d.kind === 'serve') {
-                    walkToCounter(f, d, target);
-                } else if (prev && prev.kind === 'serve') {
-                    // finished at billing (or sent back): out through the corridor to the right queue
-                    route(f, [[f.x, LANE_Y], [target.x, LANE_Y], [target.x, target.y]], 170);
-                } else {
-                    route(f, [[target.x, target.y]], 150);
-                }
-            });
+            if (rooms.billing) renderRoom('billing', billingServing, billingWaiting, changedCounters);
+            if (rooms.dispensing) renderRoom('dispensing', dispensingServing, dispensingWaiting, changedCounters);
             firstPaint = false;
 
             changedCounters.forEach(c => {
@@ -1008,26 +921,41 @@
             });
         }
 
-        function walkToCounter(f, d, target) {
-            route(f, [[target.x, target.y]], 190).then(ok => {
-                if (!ok) return;
-                const side = sides[d.stage];
-                if (side.cardTicket[d.idx] === d.t.id) setCard(d.stage, d.idx, 'serving', d.t);
-            });
-        }
+        // "called" highlight fades back to normal "now serving" on its own
+        setInterval(() => { if (lastData) { try { renderBoard.apply(null, lastData); } catch (e) { /* ignore */ } } }, 3000);
 
         // ============================================
-        // LOAD + RENDER BOTH COLUMNS
+        // LOAD + RENDER
         // ============================================
+        // Open counters: a counter is "open" while its row in queue_counter_presence was refreshed in the last 90 seconds.
+        // If that table isn't available the TV simply falls back to the counters that are serving somebody.
+        async function loadPresence() {
+            try {
+                const since = new Date(Date.now() - 90000).toISOString();
+                const { data, error } = await supabaseClient
+                    .from('queue_counter_presence')
+                    .select('counter, stage, last_seen')
+                    .gte('last_seen', since);
+                if (error) throw error;
+                return new Set((data || []).map(r => normCounter(r.stage, r.counter)));
+            } catch (e) {
+                return null;
+            }
+        }
+
         let loadSeq = 0, appliedSeq = 0;
         async function loadAll() {
             const mySeq = ++loadSeq;
             const today = new Date().toISOString().split('T')[0];
-            const { data, error } = await supabaseClient
-                .from('queue_tickets')
-                .select('id, token_number, patient_name, status, priority, billing_counter, dispensing_counter, called_billing_at, called_dispensing_at, completed_at, created_at')
-                .eq('queue_date', today)
-                .order('token_number', { ascending: true });
+            const [ticketsRes, presenceSet] = await Promise.all([
+                supabaseClient
+                    .from('queue_tickets')
+                    .select('id, token_number, patient_name, status, priority, billing_counter, dispensing_counter, called_billing_at, called_dispensing_at, completed_at, created_at')
+                    .eq('queue_date', today)
+                    .order('token_number', { ascending: true }),
+                loadPresence()
+            ]);
+            const { data, error } = ticketsRes;
 
             if (error) {
                 console.error('Error loading queue for TV display:', error);
@@ -1036,6 +964,7 @@
             // two loads can overlap (realtime burst + poll): never let an older answer overwrite a newer one
             if (mySeq < appliedSeq) return;
             appliedSeq = mySeq;
+            presence = presenceSet;
 
             const rows = data || [];
             // priority tickets are called first (see call_next_ticket()), so the on-screen waiting order matches who is really next
@@ -1046,15 +975,11 @@
             const dispensingWaiting = rows.filter(r => r.status === 'waiting_dispensing').sort(byPriority);
 
             try {
-                if (ROOM_MODE === 'billing') {
-                    renderBoard(billingServing, billingWaiting, [], []);
-                    paintRoomPanel(billingWaiting);
-                } else if (ROOM_MODE === 'dispensing') {
-                    renderBoard([], [], dispensingServing, dispensingWaiting);
-                    paintRoomPanel(dispensingWaiting);
-                } else {
-                    renderBoard(billingServing, billingWaiting, dispensingServing, dispensingWaiting);
-                }
+                lastData = [
+                    ROOM_MODE === 'dispensing' ? [] : billingServing, ROOM_MODE === 'dispensing' ? [] : billingWaiting,
+                    ROOM_MODE === 'billing' ? [] : dispensingServing, ROOM_MODE === 'billing' ? [] : dispensingWaiting
+                ];
+                renderBoard.apply(null, lastData);
             } catch (e) {
                 console.error('TV board render failed (non-fatal, will retry on next update):', e);
             }
@@ -1067,6 +992,7 @@
             supabaseClient
                 .channel('queue_tickets_tv_' + Date.now())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'queue_tickets' }, () => loadAll())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'queue_counter_presence' }, () => loadAll())
                 .subscribe();
         } catch (e) {
             console.warn('Realtime subscription failed, falling back to polling only:', e);
