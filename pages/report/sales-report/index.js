@@ -56,6 +56,7 @@
         typeFilter: 'ALL',
         activeView: 'breakdown',   // 'breakdown' | 'item' | 'customer'
         sales: [],                 // filtered sales for the last Generate
+        creditNotes: [],           // credit notes issued in the same date range (classified like the sale they credit)
         itemRows: [],               // aggregated, cached so tab switches/sorts don't re-fetch
         itemRowsRendered: [],       // last-rendered (sorted) copy of itemRows -- what row click handlers index into
         itemSort: { field: 'revenue', dir: 'desc' },
@@ -136,6 +137,55 @@
             from += pageSize;
         }
         return all;
+    }
+
+    // ============================================
+    // CREDIT NOTES -- a credited invoice must not still count as a sale.
+    // Credit notes are counted on the day they were ISSUED (not on the
+    // invoice's day), in the same sale-type row and payment column as the
+    // invoice they credit. If the credit-note table is missing or cannot
+    // be read, the report simply shows the invoices as before.
+    // ============================================
+    async function fetchCreditNotes(fromDate, toDate) {
+        try {
+            const { data: notes, error } = await supabaseClient
+                .from('sale_credit_notes')
+                .select('credit_note_number, sale_id, sale_number, client_type, client_sub_type, customer_id, customer_name, total_amount, status, created_at')
+                .eq('status', 'POSTED')
+                .gte('created_at', `${fromDate}T00:00:00`)
+                .lte('created_at', `${toDate}T23:59:59`)
+                .order('created_at');
+            if (error) throw error;
+            const list = notes || [];
+            // the invoice each note credits tells us which payment column it came out of
+            const ids = [...new Set(list.map(n => n.sale_id).filter(Boolean))];
+            const orig = {};
+            for (let i = 0; i < ids.length; i += 100) {
+                const { data } = await supabaseClient.from('sales').select('id, client_type, client_sub_type, payment').in('id', ids.slice(i, i + 100));
+                (data || []).forEach(s => { orig[s.id] = s; });
+            }
+            return list.map(n => {
+                const base = orig[n.sale_id] || { client_type: n.client_type, client_sub_type: n.client_sub_type, payment: null };
+                return {
+                    number: n.credit_note_number,
+                    saleNumber: n.sale_number,
+                    row: classifyRow(base),
+                    col: classifyColumn(base),
+                    total: parseFloat(n.total_amount) || 0,
+                    customerKey: n.customer_id || n.customer_name || null,
+                    customerName: n.customer_name || 'Unknown Customer'
+                };
+            });
+        } catch (e) {
+            console.warn('Credit notes could not be loaded -- report shows invoices only:', e);
+            return [];
+        }
+    }
+
+    function creditTotals() {
+        const t = { cash: 0, bank: 0, receivable: 0, all: 0 };
+        state.creditNotes.forEach(n => { t[n.col] += n.total; t.all += n.total; });
+        return t;
     }
 
     // ============================================
@@ -301,17 +351,35 @@
         }).join('');
 
         const grandTotal = grandCash + grandBank + grandReceivable;
+        const cn = creditTotals();
+        const hasCn = state.creditNotes.length > 0;
         const totalRow = `
             <tr style="border-top:2px solid #0f172a; font-weight:700;">
-                <td style="padding-left:20px;">Total</td>
+                <td style="padding-left:20px;">${hasCn ? 'Total invoiced' : 'Total'}</td>
                 <td style="text-align:right;">K${formatNumber(grandCash)}</td>
                 <td style="text-align:right;">K${formatNumber(grandBank)}</td>
                 <td style="text-align:right;">K${formatNumber(grandReceivable)}</td>
                 <td style="text-align:right; padding-right:20px;">K${formatNumber(grandTotal)}</td>
             </tr>
         `;
+        const cnRows = hasCn ? `
+            <tr style="color:#b91c1c;" title="${state.creditNotes.map(n => n.number + ' (' + n.saleNumber + ')').join(', ')}">
+                <td style="padding-left:20px;">Less: credit notes (${state.creditNotes.length})</td>
+                <td style="text-align:right;">-K${formatNumber(cn.cash)}</td>
+                <td style="text-align:right;">-K${formatNumber(cn.bank)}</td>
+                <td style="text-align:right;">-K${formatNumber(cn.receivable)}</td>
+                <td style="text-align:right; padding-right:20px;">-K${formatNumber(cn.all)}</td>
+            </tr>
+            <tr style="border-top:2px solid #0f172a; font-weight:700;">
+                <td style="padding-left:20px;">Net sales</td>
+                <td style="text-align:right;">K${formatNumber(grandCash - cn.cash)}</td>
+                <td style="text-align:right;">K${formatNumber(grandBank - cn.bank)}</td>
+                <td style="text-align:right;">K${formatNumber(grandReceivable - cn.receivable)}</td>
+                <td style="text-align:right; padding-right:20px;">K${formatNumber(grandTotal - cn.all)}</td>
+            </tr>
+        ` : '';
 
-        tbody.innerHTML = rowsHtml + totalRow;
+        tbody.innerHTML = rowsHtml + totalRow + cnRows;
     }
 
     // ============================================
@@ -336,7 +404,7 @@
                 <td style="text-align:right;">${row.txns}</td>
                 <td style="text-align:right; padding-right:20px; font-weight:600;">K${formatNumber(row.revenue)}</td>
             </tr>
-        `).join('');
+        `).join('') + (state.creditNotes.length ? `<tr><td colspan="4" style="padding:10px 20px;color:#b45309;font-size:0.8rem;">Item figures are before credit notes (${state.creditNotes.length} credit note${state.creditNotes.length === 1 ? '' : 's'}, K${formatNumber(creditTotals().all)} credited in this period &mdash; see the Payment Breakdown tab).</td></tr>` : '');
     }
 
     // ============================================
@@ -465,8 +533,21 @@
                 ? allSales
                 : allSales.filter(sale => classifyRow(sale) === state.typeFilter);
 
+            const allNotes = await fetchCreditNotes(fromDate, toDate);
+            state.creditNotes = state.typeFilter === 'ALL' ? allNotes : allNotes.filter(n => n.row === state.typeFilter);
+
             state.itemRows = computeItemWise(state.sales);
             state.customerRows = computeCustomerWise(state.sales);
+            // a customer's total is net of the credit notes issued to them in this period
+            state.creditNotes.forEach(n => {
+                if (!n.customerKey) return;
+                let row = state.customerRows.find(r => r.key === n.customerKey);
+                if (!row) {
+                    row = { key: n.customerKey, name: n.customerName, phone: '-', revenue: 0, txns: 0, invoices: [] };
+                    state.customerRows.push(row);
+                }
+                row.revenue -= n.total;
+            });
 
             renderBreakdown();
             renderItemTable();
@@ -522,6 +603,12 @@
                     'Total (K)': d.cash + d.bank + d.receivable
                 };
             });
+            if (state.creditNotes.length) {
+                const tg = exportRows.reduce((a, r) => ({ cash: a.cash + r['Cash In Hand (K)'], bank: a.bank + r['Bank Transfer (K)'], rec: a.rec + r['Accounts Receivable (K)'] }), { cash: 0, bank: 0, rec: 0 });
+                const c = creditTotals();
+                exportRows.push({ 'Sale Type': 'Less: credit notes', 'Cash In Hand (K)': -c.cash, 'Bank Transfer (K)': -c.bank, 'Accounts Receivable (K)': -c.receivable, 'Total (K)': -c.all });
+                exportRows.push({ 'Sale Type': 'Net sales', 'Cash In Hand (K)': tg.cash - c.cash, 'Bank Transfer (K)': tg.bank - c.bank, 'Accounts Receivable (K)': tg.rec - c.receivable, 'Total (K)': tg.cash + tg.bank + tg.rec - c.all });
+            }
             sheetName = 'Payment Breakdown';
         } else if (state.activeView === 'item') {
             exportRows = sortRows(state.itemRows, state.itemSort).map(row => ({
@@ -585,6 +672,12 @@
             }).join('');
             const grandTotal = grandCash + grandBank + grandReceivable;
             rowsHtml += `<tr style="font-weight:700; border-top:2px solid #0f172a;"><td>Total</td><td style="text-align:right;">K${formatNumber(grandCash)}</td><td style="text-align:right;">K${formatNumber(grandBank)}</td><td style="text-align:right;">K${formatNumber(grandReceivable)}</td><td style="text-align:right;">K${formatNumber(grandTotal)}</td></tr>`;
+            if (state.creditNotes.length) {
+                const c = creditTotals();
+                rowsHtml = rowsHtml.replace('<td>Total</td>', '<td>Total invoiced</td>');
+                rowsHtml += `<tr style="color:#b91c1c;"><td>Less: credit notes (${state.creditNotes.length})</td><td style="text-align:right;">-K${formatNumber(c.cash)}</td><td style="text-align:right;">-K${formatNumber(c.bank)}</td><td style="text-align:right;">-K${formatNumber(c.receivable)}</td><td style="text-align:right;">-K${formatNumber(c.all)}</td></tr>`;
+                rowsHtml += `<tr style="font-weight:700; border-top:2px solid #0f172a;"><td>Net sales</td><td style="text-align:right;">K${formatNumber(grandCash - c.cash)}</td><td style="text-align:right;">K${formatNumber(grandBank - c.bank)}</td><td style="text-align:right;">K${formatNumber(grandReceivable - c.receivable)}</td><td style="text-align:right;">K${formatNumber(grandTotal - c.all)}</td></tr>`;
+            }
         } else if (state.activeView === 'item') {
             title = 'Item-Wise Sale';
             theadHtml = `<tr><th>Product</th><th style="text-align:right;">Qty Sold</th><th style="text-align:right;">Invoices</th><th style="text-align:right;">Revenue</th></tr>`;

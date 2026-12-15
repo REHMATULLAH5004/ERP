@@ -856,6 +856,52 @@
     }
 
     // ============================================
+    // RATE SOURCE NOTE (under the exchange-rate box)
+    // Tells the user where the default rate came from (nightly Bank of Zambia
+    // rate via Frankfurter, or typed by hand) and warns if the rate typed
+    // for this payment is more than 2% away from the saved one.
+    // ============================================
+    let paymentRateInfo = null;   // { rate, source } of the latest saved rate
+
+    async function loadPaymentRateInfo() {
+        paymentRateInfo = null;
+        try {
+            const { data } = await supabaseClient.from('exchange_rates').select('*').order('created_at', { ascending: false }).limit(1).maybeSingle();
+            if (data) paymentRateInfo = { rate: parseFloat(data.usd_to_zmw) || 0, source: data.source || '' };
+        } catch (e) { /* the note is optional */ }
+        updatePaymentRateNote();
+    }
+
+    function updatePaymentRateNote() {
+        const input = document.getElementById('paymentExchangeRate');
+        if (!input) return;
+        let note = document.getElementById('paymentRateNote');
+        if (!note) {
+            note = document.createElement('div');
+            note.id = 'paymentRateNote';
+            note.style.cssText = 'font-size:0.78rem;margin-top:4px;line-height:1.35;';
+            input.insertAdjacentElement('afterend', note);
+        }
+        const typed = parseFloat(input.value) || 0;
+        const info = paymentRateInfo;
+        if (!info || !info.rate || !typed) { note.textContent = ''; return; }
+        const label = info.source === 'frankfurter-boz' ? 'Bank of Zambia rate via Frankfurter' : (info.source ? 'rate typed by hand' : 'saved rate');
+        const diff = Math.abs(typed - info.rate) / info.rate * 100;
+        if (diff < 0.005) {
+            note.style.color = '#64748b';
+            note.textContent = 'Rate source: ' + label + '.';
+        } else if (diff > 2) {
+            note.style.color = '#b91c1c';
+            note.style.fontWeight = '600';
+            note.textContent = 'This rate is ' + diff.toFixed(1) + '% away from the saved rate ' + info.rate.toFixed(4) + ' (' + label + '). Please check it.';
+        } else {
+            note.style.color = '#b45309';
+            note.style.fontWeight = '400';
+            note.textContent = 'Typed rate differs from the saved rate ' + info.rate.toFixed(4) + ' (' + label + ') by ' + diff.toFixed(2) + '%.';
+        }
+    }
+
+    // ============================================
     // PER-INVOICE PAY AMOUNT HANDLERS
     // ============================================
     // 🔥 ADDED: previously there was one free-text "Amount to Pay" that
@@ -1885,6 +1931,7 @@
         // 25.00 -- still editable here if this specific payment needs a
         // different rate.
         document.getElementById('paymentExchangeRate').value = await getSharedExchangeRate();
+        loadPaymentRateInfo();
         document.getElementById('exchangeRateGroup').style.display = 'none';
         document.getElementById('paymentSummary').style.display = 'none';
 
@@ -2398,6 +2445,7 @@
 
         document.getElementById('paymentExchangeRate').addEventListener('input', function() {
             updatePaymentSummary();
+            updatePaymentRateNote();
         });
 
         // 🔥 REMOVED: "Total to Pay" used to be free-text with its own

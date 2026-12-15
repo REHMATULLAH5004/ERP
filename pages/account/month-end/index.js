@@ -329,12 +329,11 @@
     };
 
     // ============================================
-    // USD REVALUATION (supplier payables)
-    // At month-end every open USD payable is restated at that day's rate.
-    // The difference is booked as an UNREALISED exchange loss/gain and is
-    // reversed automatically on the 1st of the next month, so when the
-    // supplier is finally paid the payment screen books the full real
-    // difference once (booked rate -> payment rate). Never counted twice.
+    // USD REVALUATION (supplier payables) -- now AUTOMATIC and DAILY.
+    // A nightly database job (fx_daily.sql) revalues the open USD payables at
+    // the day's Bank of Zambia rate and books only the CHANGE since the day
+    // before. This tab only shows the nightly log and a read-only position
+    // check; it can no longer post, so the loss/gain can never be counted twice.
     // ============================================
     const FX_OPENING_RATE = 19.50;   // rate the supplier opening balances were loaded at
     // Ocean's opening payable was already restated to 20.50 by a one-off journal on 31 Oct 2026 (FX-REVAL-20261031).
@@ -375,23 +374,52 @@
         return { rows: list, total, usd: r2(list.reduce((t, r) => t + r.usd, 0)) };
     }
 
-    const fxRef = date => 'FX-REVAL-AP-' + date.replace(/-/g, '');
-    const nextDay = date => { const d = new Date(date + 'T00:00:00'); d.setDate(d.getDate() + 1); return ymd(d); };
 
     async function loadFx() {
-        if (!$('meFxDate').value) {
-            const prev = addMonths(thisMonth, -1);
-            $('meFxDate').value = monthEnd(prev);
-        }
+        if (!$('meFxDate').value) $('meFxDate').value = ymd(new Date());
         if (!$('meFxRate').value) {
             const { data } = await supabaseClient.from('exchange_rates').select('usd_to_zmw, created_at').order('created_at', { ascending: false }).limit(1);
             if (data && data[0]) $('meFxRate').value = num(data[0].usd_to_zmw);
         }
-        // history
-        const { data: hist } = await supabaseClient.from('journal_entries').select('reference, entry_date, description, status').like('reference', 'FX-REVAL-AP-%').order('entry_date', { ascending: false });
-        $('meFxHist').innerHTML = (hist || []).map(j => `<tr><td style="padding-left:16px;">${esc(j.entry_date)}</td><td>${esc(j.reference)}</td><td>${esc(j.description)}</td><td>${esc(j.status)}</td></tr>`).join('')
-            || '<tr><td colspan="4" style="text-align:center;padding:16px;color:#94a3b8;">No revaluation posted yet.</td></tr>';
+        // the nightly log written by the daily revaluation job
+        const { data: runs, error } = await supabaseClient.from('fx_reval_runs').select('*')
+            .order('run_for_date', { ascending: false }).order('created_at', { ascending: false }).limit(400);
+        if (error) {
+            $('meFxStatus').innerHTML = '<span style="color:#b45309;"><i class="fa-solid fa-triangle-exclamation"></i> The daily revaluation is not installed yet &mdash; run fx_daily.sql in Supabase.</span>';
+            $('meFxMonths').innerHTML = '';
+            $('meFxHist').innerHTML = '<tr><td colspan="6" style="text-align:center;padding:16px;color:#94a3b8;">No daily log yet.</td></tr>';
+            return;
+        }
+        const list = runs || [];
+        // status line: when did it last run, and was it clean?
+        const lusakaToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lusaka' });
+        const last = list[0];
+        if (!last) {
+            $('meFxStatus').innerHTML = '<span style="color:#b45309;">The daily job is installed but has not run yet. It runs tonight at 00:00.</span>';
+        } else {
+            const gap = Math.round((new Date(lusakaToday + 'T00:00:00') - new Date(last.run_for_date + 'T00:00:00')) / 86400000);
+            const bad = last.status !== 'OK';
+            const stale = gap > 2;
+            $('meFxStatus').innerHTML = (bad || stale)
+                ? `<span style="color:#b91c1c;font-weight:600;"><i class="fa-solid fa-triangle-exclamation"></i> ${stale ? `Last run was for ${esc(last.run_for_date)} &mdash; the job has not run for ${gap - 1} day(s). ` : ''}${bad ? `Last night's run: ${esc(last.status)}${last.message ? ' &mdash; ' + esc(last.message) : ''}` : ''}</span>`
+                : `<span style="color:#15803d;"><i class="fa-solid fa-circle-check"></i> Last run for ${esc(last.run_for_date)} at ${fmt4(last.rate)} &mdash; OK.</span>`;
+        }
+        // month totals (loss positive)
+        const byMonth = {};
+        list.forEach(r => { const m = String(r.run_for_date).slice(0, 7); byMonth[m] = r2((byMonth[m] || 0) + num(r.delta)); });
+        $('meFxMonths').innerHTML = Object.keys(byMonth).sort().reverse().map(m => {
+            const v = byMonth[m];
+            return `<div style="border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px;font-size:0.8rem;"><strong>${esc(m)}</strong> &nbsp;<span style="color:${v > 0 ? '#b91c1c' : '#15803d'};">${v > 0 ? 'loss' : v < 0 ? 'gain' : 'no change'} ${v === 0 ? '' : 'K' + fmt(Math.abs(v))}</span></div>`;
+        }).join('');
+        $('meFxHist').innerHTML = list.map(r => {
+            const d = num(r.delta);
+            const st = r.status === 'OK' ? '<span style="color:#15803d;">OK</span>' : `<span style="color:#b91c1c;font-weight:600;">${esc(r.status)}</span>${r.message ? '<div style="font-size:0.72rem;color:#64748b;">' + esc(r.message) + '</div>' : ''}`;
+            return `<tr><td style="padding-left:16px;">${esc(r.run_for_date)}</td><td style="text-align:right;">${r.rate == null ? '-' : fmt4(r.rate)}</td><td>${esc(r.rate_source || '-')}</td>
+                <td style="text-align:right;">${r.usd_open == null ? '-' : '$' + fmt(r.usd_open)}</td>
+                <td style="text-align:right;color:${d > 0 ? '#b91c1c' : d < 0 ? '#15803d' : '#64748b'};">${d === 0 ? '0.00' : (d > 0 ? '+' : '') + fmt(d)}</td><td>${st}</td></tr>`;
+        }).join('') || '<tr><td colspan="6" style="text-align:center;padding:16px;color:#94a3b8;">No daily log yet.</td></tr>';
     }
+    const fmt4 = v => num(v).toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 
     window.meFxPreview = async function () {
         const date = $('meFxDate').value, rate = num($('meFxRate').value);
@@ -404,8 +432,6 @@
             ]);
             if (s.error) throw s.error; if (p.error) throw p.error; if (a.error) throw a.error;
             fxPreview = { date, rate, ...computeReval(s.data || [], p.data || [], a.data || [], date, rate) };
-            const { data: ex } = await supabaseClient.from('journal_entries').select('id').eq('reference', fxRef(date)).neq('status', 'Voided').limit(1);
-            const already = ex && ex.length;
             $('meFxBody').innerHTML = fxPreview.rows.map(r => `<tr><td style="padding-left:16px;">${esc(r.supplier)}</td><td style="text-align:right;">$${fmt(r.usd)}</td>
                 <td style="text-align:right;">K${fmt(r.carried)}</td><td style="text-align:right;">K${fmt(r.restated)}</td>
                 <td style="text-align:right;color:${r.delta > 0 ? '#b91c1c' : '#15803d'};">${r.delta > 0 ? '+' : ''}${fmt(r.delta)}</td></tr>`).join('')
@@ -413,32 +439,6 @@
             $('meFxTotal').innerHTML = `<strong>Open USD payables $${fmt(fxPreview.usd)}</strong> &middot; ` + (fxPreview.total > 0
                 ? `payables go UP by <strong style="color:#b91c1c;">K${fmt(fxPreview.total)}</strong> = unrealised exchange LOSS`
                 : fxPreview.total < 0 ? `payables go DOWN by <strong style="color:#15803d;">K${fmt(-fxPreview.total)}</strong> = unrealised exchange GAIN` : 'no change');
-            $('meFxPost').disabled = !!already || Math.abs(fxPreview.total) < 0.005;
-            $('meFxNote').textContent = already ? 'A revaluation for this date is already posted.' : '';
-        } catch (e) { dbError(e); }
-    };
-
-    window.meFxPost = async function () {
-        if (!fxPreview || Math.abs(fxPreview.total) < 0.005) return;
-        const { date, rate, total } = fxPreview, amt = Math.abs(total), rev = nextDay(date);
-        const loss = total > 0;
-        if (!confirm(`Post the USD revaluation at ${rate}?\n\n${date}: ${loss ? 'Dr Exchange Loss / Cr Accounts Payable' : 'Dr Accounts Payable / Cr Exchange Gain'}  K${fmt(amt)}\n${rev}: the same entry reversed automatically.`)) return;
-        try {
-            const { data: ex } = await supabaseClient.from('journal_entries').select('id').eq('reference', fxRef(date)).neq('status', 'Voided').limit(1);
-            if (ex && ex.length) { alert('Already posted for this date.'); return; }
-            const mk = async (d, ref, desc, dr, cr) => {
-                const { data: je, error } = await supabaseClient.from('journal_entries').insert([{ entry_date: d, reference: ref, journal_number: ref, description: desc, status: 'Posted', created_at: new Date().toISOString() }]).select();
-                if (error) throw error;
-                const { error: le } = await supabaseClient.from('journal_lines').insert([
-                    { journal_entry_id: je[0].id, account_code: dr, description: desc, debit: amt, credit: 0 },
-                    { journal_entry_id: je[0].id, account_code: cr, description: desc, debit: 0, credit: amt }]);
-                if (le) { await supabaseClient.from('journal_entries').update({ status: 'Voided' }).eq('id', je[0].id); throw le; }
-            };
-            const drAcc = loss ? '6910' : '2001', crAcc = loss ? '2001' : '4910';
-            await mk(date, fxRef(date), `Unrealised exchange ${loss ? 'loss' : 'gain'} - USD payables restated to ${rate} at ${date} (reverses ${rev})`, drAcc, crAcc);
-            await mk(rev, fxRef(date).replace('FX-REVAL-AP-', 'FX-REVAL-AP-REV-'), `Reversal of USD payables revaluation ${date}`, crAcc, drAcc);
-            alert('Revaluation and its reversal are posted.');
-            await loadFx(); window.meFxPreview();
         } catch (e) { dbError(e); }
     };
 

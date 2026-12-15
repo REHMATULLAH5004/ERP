@@ -117,6 +117,28 @@
 
         const sales = salesResult.data || [];
 
+        // Credit notes issued in the window count as NEGATIVE sales on the day
+        // they were issued, in the same sale type as the invoice they credit.
+        // (If the credit-note table cannot be read the tiles show invoices only.)
+        try {
+            const { data: notes, error: cnErr } = await supabaseClient
+                .from('sale_credit_notes')
+                .select('total_amount, client_type, client_sub_type, created_at')
+                .eq('status', 'POSTED')
+                .in('client_type', ['RETAIL', 'WHOLESALE'])
+                .gte('created_at', rangeStart)
+                .lte('created_at', rangeEnd);
+            if (cnErr) throw cnErr;
+            (notes || []).forEach(n => sales.push({
+                grand_total: -(parseFloat(n.total_amount) || 0),
+                client_type: n.client_type,
+                client_sub_type: n.client_sub_type,
+                created_at: n.created_at
+            }));
+        } catch (e) {
+            console.warn('Credit notes not included in the sales tiles:', e);
+        }
+
         // -- Today / Month-to-date --
         let todayTotal = 0, monthTotal = 0;
         sales.forEach(s => {

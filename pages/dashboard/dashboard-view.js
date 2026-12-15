@@ -1809,7 +1809,7 @@
         try {
             const { data, error } = await supabaseClient
                 .from('exchange_rates')
-                .select('usd_to_zmw, created_at')
+                .select('*')
                 .order('created_at', { ascending: false })
                 .limit(1)
                 .maybeSingle();
@@ -1822,6 +1822,41 @@
 
             valueEl.textContent = parseFloat(data.usd_to_zmw).toFixed(4);
             updatedEl.textContent = `Updated ${new Date(data.created_at).toLocaleString()}`;
+
+            // Where did this rate come from? (nightly Frankfurter / Bank of Zambia, or typed by hand)
+            const extra = (id, css) => {
+                let el = document.getElementById(id);
+                if (!el) {
+                    el = document.createElement('div');
+                    el.id = id;
+                    el.style.cssText = css;
+                    updatedEl.insertAdjacentElement('afterend', el);
+                }
+                return el;
+            };
+            const srcEl = extra('dashSidebarExchangeRateSource', 'font-size:0.72rem;margin-top:3px;line-height:1.3;color:#64748b;');
+            srcEl.textContent = data.source === 'frankfurter-boz' ? 'Source: Bank of Zambia via Frankfurter (automatic, nightly)'
+                : data.source ? 'Source: typed by hand' : '';
+
+            // Warning if last night's automatic job failed, used an old rate, or did not run
+            const warnEl = extra('dashSidebarExchangeRateWarn', 'font-size:0.72rem;margin-top:3px;line-height:1.3;color:#b91c1c;font-weight:600;');
+            warnEl.textContent = '';
+            const { data: run, error: runErr } = await supabaseClient
+                .from('fx_reval_runs')
+                .select('run_for_date, status, message')
+                .order('run_for_date', { ascending: false })
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+            if (!runErr && run) {
+                const lusakaToday = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lusaka' });
+                const gap = Math.round((new Date(lusakaToday + 'T00:00:00') - new Date(run.run_for_date + 'T00:00:00')) / 86400000);
+                if (gap > 2) {
+                    warnEl.textContent = `Automatic rate job has not run since ${run.run_for_date}. Check Month-end > USD revaluation.`;
+                } else if (run.status !== 'OK') {
+                    warnEl.textContent = `Last automatic run ${run.status}: ${run.message || 'see Month-end > USD revaluation'}`;
+                }
+            }
         } catch (err) {
             console.warn('Could not load exchange rate widget:', err);
             valueEl.textContent = DEFAULT_EXCHANGE_RATE.toFixed(4);

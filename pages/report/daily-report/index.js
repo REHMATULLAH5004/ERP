@@ -183,6 +183,43 @@
     }
 
     // ============================================
+    // CREDIT NOTES issued on the report day. A credited sale must not still
+    // count as a sale or as stock that left the shop, so Today's Sale and
+    // Stock Outward are shown NET of them. (A cash refund also leaves the
+    // drawer: that shows up in the Cash in Hand outward list, taken from
+    // the ledger.) If the credit-note table cannot be read, the report is
+    // unchanged.
+    // ============================================
+    async function fetchDayCreditNotes(reportDate) {
+        try {
+            const { data: notes, error } = await supabaseClient
+                .from('sale_credit_notes')
+                .select('sale_id, client_type, client_sub_type, total_amount, cogs_reversed')
+                .eq('status', 'POSTED')
+                .gte('created_at', `${reportDate}T00:00:00`)
+                .lte('created_at', `${reportDate}T23:59:59`);
+            if (error) throw error;
+            const list = notes || [];
+            const ids = [...new Set(list.map(n => n.sale_id).filter(Boolean))];
+            const orig = {};
+            if (ids.length) {
+                const { data: origs } = await supabaseClient.from('sales').select('id, payment').in('id', ids);
+                (origs || []).forEach(s => { orig[s.id] = s; });
+            }
+            return list.map(n => ({
+                client_type: n.client_type,
+                client_sub_type: n.client_sub_type,
+                isCredit: (orig[n.sale_id]?.payment?.type) === 'Credit',
+                total: parseFloat(n.total_amount) || 0,
+                cogs: parseFloat(n.cogs_reversed) || 0
+            }));
+        } catch (e) {
+            console.warn('Credit notes not included in the daily report:', e);
+            return [];
+        }
+    }
+
+    // ============================================
     // 2. STOCK OUTWARD BREAKDOWN
     // ============================================
     async function computeStockOutwardBreakdown(reportDate) {
@@ -209,6 +246,14 @@
             const subType = sale.client_sub_type;
             if (breakdown.hasOwnProperty(subType)) breakdown[subType] += cogs;
             else breakdown.REGULAR += cogs;
+        });
+
+        // stock that came back on credit notes today is no longer "outward"
+        (await fetchDayCreditNotes(reportDate)).forEach(n => {
+            if (n.cogs <= 0) return;
+            const key = n.client_type === 'WHOLESALE' ? 'WHOLESALE'
+                : (breakdown.hasOwnProperty(n.client_sub_type) ? n.client_sub_type : 'REGULAR');
+            breakdown[key] -= n.cogs;
         });
 
         const { data: writeoffs } = await supabaseClient
@@ -483,6 +528,15 @@
             bucket[isCredit ? 'credit' : 'cash'] += s.grand_total || 0;
         });
 
+        // credit notes issued today reduce the sale in the same bucket as the invoice they credit
+        const cnotes = await fetchDayCreditNotes(reportDate);
+        cnotes.forEach(n => {
+            const key = n.client_type === 'WHOLESALE' ? 'WHOLESALE'
+                : (breakdown.hasOwnProperty(n.client_sub_type) ? n.client_sub_type : 'REGULAR');
+            breakdown[key][n.isCredit ? 'credit' : 'cash'] -= n.total;
+        });
+        breakdown._creditNotes = { count: cnotes.length, total: cnotes.reduce((a, n) => a + n.total, 0) };
+
         return breakdown;
     }
 
@@ -621,7 +675,7 @@
         const COVERED_KEYS = ['sales', 'ar', 'adv', 'payable', 'purchase', 'salary', 'expense', 'transfer'];
         const diffLabel = (key, dir, diff) => {
             if (key === 'expense') return dir === 'out' ? (diff > 0 ? 'Expenses later reversed' : 'Expenses not in ledger') : 'Expense adjustments';
-            if (key === 'sales') return 'Sales (other ledger postings)';
+            if (key === 'sales') return dir === 'out' ? 'Credit note refunds / sales reversed' : 'Sales (other ledger postings)';
             if (key === 'ar') return 'Receipts not in receipts list';
             if (key === 'adv') return 'Advances (other postings)';
             if (key === 'payable') return 'Payables paid (other postings)';
@@ -786,11 +840,14 @@
                 </div>
             `;
         }).join('');
+        const cnNote = (todaySale._creditNotes && todaySale._creditNotes.count)
+            ? `<div style="font-size:0.78rem;color:#b91c1c;padding-top:6px;">Net of ${todaySale._creditNotes.count} credit note${todaySale._creditNotes.count === 1 ? '' : 's'} issued today (K${formatNumber(todaySale._creditNotes.total)}).</div>` : '';
         return `
             <div class="card" style="padding:20px;">
                 <h4 style="margin:0 0 15px 0;"><i class="fa-solid fa-cash-register" style="color:#0ea5e9;"></i> Today's Sale</h4>
                 ${rows || '<div style="color:#94a3b8; font-size:0.85rem;">No sales recorded.</div>'}
                 <div style="display:flex; justify-content:space-between; padding:6px 0; margin-top:8px; border-top:2px solid #0f172a; font-weight:700;"><span>Total (Cash / Credit)</span><span>K${formatNumber(grandCash)} / K${formatNumber(grandCredit)}</span></div>
+                ${cnNote}
             </div>
         `;
     }
